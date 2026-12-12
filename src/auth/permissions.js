@@ -24,6 +24,9 @@ export function hasRole(context, role) {
 export function canSeeRequisitionLocally(context, requisition) {
   if (!context || !requisition) return false;
   const organizationId = requisition.organizationId || requisition.organization_id;
+  if (context.userId === "local-guest") {
+    return !organizationId && requisition.localOwnerUserId === context.userId;
+  }
   if (organizationId !== context.organizationId) return false;
   const locationId = requisition.locationId || requisition.location_id;
   const destinationId = requisition.destinationDepartmentId || requisition.destination_department_id;
