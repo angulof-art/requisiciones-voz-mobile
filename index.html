@@ -8,12 +8,13 @@
     <meta name="theme-color" content="#0f766e" />
     <meta name="description" content="Aplicación móvil para pedidos y requisiciones por voz." />
     <title>Pedidos por Voz</title>
-    <link rel="manifest" href="./manifest.webmanifest?v=2.0.0-rc.14" />
-    <link rel="icon" href="./icon.svg?v=2.0.0-rc.14" />
-    <link rel="stylesheet" href="./styles.css?v=2.0.0-rc.14" />
+    <link rel="manifest" href="./manifest.webmanifest?v=2.0.0-rc.15" />
+    <link rel="icon" href="./icon.svg?v=2.0.0-rc.15" />
+    <link rel="stylesheet" href="./styles.css?v=2.0.0-rc.15" />
+    <link rel="stylesheet" href="./styles-pro.css?v=2.0.0-rc.15" />
   </head>
   <body>
-    <main class="auth-shell" id="authGate">
+    <main class="auth-shell" id="authGate" hidden>
       <section class="login-panel" aria-labelledby="loginTitle">
         <p class="eyebrow">Pedidos por voz</p>
         <h1 id="loginTitle">Iniciar sesión</h1>
@@ -24,7 +25,8 @@
           <button id="loginButton" type="submit">Ingresar</button>
           <p class="field-error" id="loginError" role="alert"></p>
         </form>
-        <p class="hint" id="authStatus">Comprobando sesión guardada…</p>
+        <div class="login-secondary"><button class="secondary" id="loginCancelButton" type="button">Usar sin cuenta</button></div>
+        <p class="hint" id="authStatus">La cuenta es necesaria solo para sincronización segura y envío de correos.</p>
       </section>
     </main>
 
@@ -39,9 +41,15 @@
             <strong id="identityName">Usuario</strong>
             <span id="identityContext">Sede · Departamento</span>
           </button>
+          <button class="connect-account" id="connectAccountButton" type="button" hidden>Conectar equipo</button>
           <button class="status-pill" id="connectionBadge" type="button">Conectando</button>
         </div>
       </header>
+
+      <div class="local-mode-banner" id="localModeBanner" hidden role="status">
+        <span><strong>Modo local activo.</strong> Puede dictar, organizar, guardar, exportar y compartir pedidos en este dispositivo. Para enviarlos a la nube o por correo, conecte una cuenta autorizada.</span>
+        <button class="secondary" id="connectInBannerButton" type="button">Conectar equipo</button>
+      </div>
 
       <main>
         <section class="update-banner" id="updateBanner" aria-live="polite" hidden>
@@ -146,6 +154,12 @@
               <p class="hint" id="reviewSummary">0 listos · 0 por revisar</p>
             </div>
             <div class="toolbar compact-toolbar">
+              <label class="hint">Ver pedido
+                <select id="itemGrouping">
+                  <option value="family">Por familias</option>
+                  <option value="flat">Todo unificado</option>
+                </select>
+              </label>
               <button class="secondary icon-button" id="undoButton" type="button" title="Deshacer" aria-label="Deshacer">↶</button>
               <button class="secondary" id="addRowButton" type="button">Agregar fila</button>
             </div>
@@ -310,7 +324,7 @@
               </select>
             </label>
             <div class="app-meta">
-              <span>Pedidos por Voz <strong id="appVersion">2.0.0-rc.14</strong></span>
+              <span>Pedidos por Voz <strong id="appVersion">2.0.0-rc.15</strong></span>
               <button class="secondary" id="installAppButton" type="button" hidden>Instalar aplicación</button>
             </div>
             <div class="storage-status">
@@ -489,7 +503,7 @@
         <button data-target="reports" data-permission="reports.read" type="button">Reportes</button>
         <button data-target="catalog" type="button">Catálogo</button>
         <button data-target="profile" type="button">Perfil</button>
-        <button data-target="config" data-permission="config.technical" type="button">Config</button>
+        <button data-target="config" data-permission="config.technical" type="button">Ajustes</button>
         <button data-target="admin" data-role="administrator" type="button">Admin</button>
         <button data-target="email-admin" data-permission="email.groups.manage" type="button">Correo</button>
       </nav>
@@ -497,7 +511,7 @@
       <div class="toast" id="toast" role="status" aria-live="polite"></div>
     </div>
 
-    <script src="./vendor/supabase.js?v=2.0.0-rc.14"></script>
-    <script type="module" src="./src/app.js?v=2.0.0-rc.14"></script>
+    <script src="./vendor/supabase.js?v=2.0.0-rc.15"></script>
+    <script type="module" src="./src/app.js?v=2.0.0-rc.15"></script>
   </body>
 </html>

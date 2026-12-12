@@ -4,8 +4,8 @@ import {
   normalizeCatalogProduct,
   parseList,
   unitOptions
-} from "./catalog.js?v=2.0.0-rc.14";
-import { downloadExcel, downloadPdf, shareRequisition } from "./exporters.js?v=2.0.0-rc.14";
+} from "./catalog.js?v=2.0.0-rc.15";
+import { downloadExcel, downloadPdf, shareRequisition } from "./exporters.js?v=2.0.0-rc.15";
 import {
   STATUS,
   addChange,
@@ -23,7 +23,7 @@ import {
   normalizeItem,
   validateRequisition,
   validateRequisitionItem
-} from "./requisitions.js?v=2.0.0-rc.14";
+} from "./requisitions.js?v=2.0.0-rc.15";
 import {
   clearCurrentRequisition,
   getStorageDiagnostics,
@@ -40,14 +40,14 @@ import {
   saveSettings,
   saveSyncQueue,
   upsertRequisition
-} from "./storage.js?v=2.0.0-rc.14";
+} from "./storage.js?v=2.0.0-rc.15";
 import {
   claimLegacyLocalData,
   initializeStorage,
   loadCachedAuthContext,
   saveCachedAuthContext,
   setStorageContext
-} from "./storage.js?v=2.0.0-rc.14";
+} from "./storage.js?v=2.0.0-rc.15";
 import {
   classifySupabaseError,
   fetchProductAliases,
@@ -61,30 +61,32 @@ import {
   syncAllToSupabase,
   testSupabase,
   validatePublishableKey
-} from "./supabase.js?v=2.0.0-rc.14";
-import { getSupabaseClient } from "./auth/client.js?v=2.0.0-rc.14";
-import { loadUserContextWithRetry, selectActiveContext } from "./auth/context.js?v=2.0.0-rc.14";
-import { PERMISSIONS, hasPermission, hasRole } from "./auth/permissions.js?v=2.0.0-rc.14";
+} from "./supabase.js?v=2.0.0-rc.15";
+import { getSupabaseClient } from "./auth/client.js?v=2.0.0-rc.15";
+import { loadUserContextWithRetry, selectActiveContext } from "./auth/context.js?v=2.0.0-rc.15";
+import { PERMISSIONS, hasPermission, hasRole } from "./auth/permissions.js?v=2.0.0-rc.15";
 import {
   onAuthStateChange,
   restoreSession,
   signInWithPassword,
   signOut
-} from "./auth/session.js?v=2.0.0-rc.14";
-import { enrichCatalogWithAliases, processVoiceRequest } from "./voice-engine.js?v=2.0.0-rc.14";
-import { buildOperationalReport } from "./reports.js?v=2.0.0-rc.14";
-import { createEmailDistributionController } from "./email/ui.js?v=2.0.0-rc.14";
+} from "./auth/session.js?v=2.0.0-rc.15";
+import { enrichCatalogWithAliases, processVoiceRequest } from "./voice-engine.js?v=2.0.0-rc.15";
+import { buildOperationalReport } from "./reports.js?v=2.0.0-rc.15";
+import { createEmailDistributionController } from "./email/ui.js?v=2.0.0-rc.15";
 import {
   FULFILLMENT_STATUS,
   deriveRequisitionFulfillmentStatus,
   resolveRequiredAt,
   transitionRequisition,
   updateItemFulfillment
-} from "./workflow.js?v=2.0.0-rc.14";
-import { APP_VERSION } from "./version.js?v=2.0.0-rc.14";
+} from "./workflow.js?v=2.0.0-rc.15";
+import { APP_VERSION } from "./version.js?v=2.0.0-rc.15";
 
 let state = null;
 let appSession = null;
+let guestMode = false;
+let enteringLocalMode = false;
 let userContext = null;
 let eventsBound = false;
 let authSubscription = null;
@@ -113,6 +115,10 @@ let emailController = null;
 
 const els = {
   authGate: document.querySelector("#authGate"),
+  loginCancelButton: document.querySelector("#loginCancelButton"),
+  connectAccountButton: document.querySelector("#connectAccountButton"),
+  connectInBannerButton: document.querySelector("#connectInBannerButton"),
+  localModeBanner: document.querySelector("#localModeBanner"),
   appShell: document.querySelector("#appShell"),
   loginForm: document.querySelector("#loginForm"),
   loginEmail: document.querySelector("#loginEmail"),
@@ -160,6 +166,7 @@ const els = {
   confirmCombineButton: document.querySelector("#confirmCombineButton"),
   keepDuplicatesButton: document.querySelector("#keepDuplicatesButton"),
   itemsList: document.querySelector("#itemsList"),
+  itemGrouping: document.querySelector("#itemGrouping"),
   itemsEmpty: document.querySelector("#itemsEmpty"),
   validationList: document.querySelector("#validationList"),
   confirmButton: document.querySelector("#confirmButton"),
@@ -255,25 +262,42 @@ async function boot() {
   setupSpeechRecognition();
   try {
     await initializeStorage();
-    appSession = await restoreSession();
   } catch (error) {
+    // Dejar accesible el formulario de conexión como modo de diagnóstico.
     showLogin(error.message);
     return;
+  }
+  try {
+    appSession = await restoreSession();
+  } catch (error) {
+    console.warn("Sesión no disponible; se abrirá el modo local.", error?.code || "auth_error");
+    appSession = null;
   }
   bindAuthEvents();
   registerServiceWorker();
   if (appSession) await activateSession(appSession);
-  else showLogin();
+  else await enterLocalMode();
 }
 
 function bindAuthEvents() {
   els.loginForm.addEventListener("submit", handleLogin);
+  els.loginCancelButton.addEventListener("click", () => { void enterLocalMode(); });
+  const connectAccount = async () => {
+    try {
+      if (guestMode && state) await preserveCurrentOrder();
+      showLogin();
+    } catch (error) {
+      handleLocalSaveError(error);
+    }
+  };
+  els.connectAccountButton.addEventListener("click", connectAccount);
+  els.connectInBannerButton.addEventListener("click", connectAccount);
   authSubscription = onAuthStateChange((event, session) => {
     if (event === "TOKEN_REFRESHED" && session && userContext) {
       appSession = session;
       setSupabaseSessionContext(session, userContext);
     }
-    if (event === "SIGNED_OUT") showLogin();
+    if (event === "SIGNED_OUT") void enterLocalMode();
   });
 }
 
@@ -297,6 +321,12 @@ async function activateSession(session) {
   try {
     const cachedContext = await loadCachedAuthContext(session.user.id);
     const context = await loadUserContextWithRetry(session, cachedContext);
+    guestMode = false;
+    document.body.classList.remove("is-local");
+    els.requestedBy.readOnly = true;
+    els.confirmButton.textContent = "Enviar pedido";
+    els.localModeBanner.hidden = true;
+    els.connectAccountButton.hidden = true;
     appSession = session;
     userContext = context;
     await saveCachedAuthContext(context);
@@ -320,7 +350,7 @@ async function activateSession(session) {
         ),
         resolvePendingSync: resolvePendingRequisitionSync,
         submitRequisition: confirmOrder,
-        reviewRequisition: () => navigate("review"),
+        reviewRequisition: () => { navigate("new"); els.itemsList.scrollIntoView({ behavior: "smooth", block: "start" }); },
         toast
       });
     }
@@ -339,6 +369,62 @@ async function activateSession(session) {
     verifySupabaseConnection();
   } catch (error) {
     showLogin(error.message);
+  }
+}
+
+async function enterLocalMode() {
+  if (enteringLocalMode) return;
+  enteringLocalMode = true;
+  try {
+    if (getStorageDiagnostics().mode !== "indexeddb") throw new Error("Se requiere almacenamiento aislado para el modo local.");
+    appSession = null;
+    guestMode = true;
+    const localContext = {
+      userId: "local-guest", displayName: "", email: "", organizationId: "",
+      locationId: "", departmentId: "", departmentIds: [""],
+      permissions: ["catalog.read", "requisitions.create", "requisitions.read", "requisitions.update"],
+      roles: ["local"],
+      organization: { id: "", name: "Espacio local" },
+      location: { id: "", name: "Este dispositivo" },
+      department: { id: "", name: "Cocina local" },
+      organizations: [{ id: "", name: "Espacio local" }],
+      locations: [{ id: "", organization_id: "", name: "Este dispositivo" }],
+      departments: [{ id: "", organization_id: "", location_id: "", name: "Cocina local" }],
+      directoryDepartments: []
+    };
+    userContext = localContext;
+    setStorageContext(localContext);
+    setSupabaseSessionContext(null, null);
+    state = await loadAppState();
+    // Esta cuenta no concede acceso remoto. Es únicamente un espacio local.
+    state.settings.supabase = { ...state.settings.supabase, enabled: false, autoSync: false };
+    if (!eventsBound) {
+      bindEvents();
+      eventsBound = true;
+    }
+    applySettingsToForm();
+    applyAccessControls();
+    document.body.classList.add("is-local");
+    els.requestedBy.readOnly = false;
+    els.requestedBy.placeholder = "Nombre y apellido de quien solicita";
+    els.localModeBanner.hidden = false;
+    els.connectAccountButton.hidden = false;
+    els.authGate.hidden = true;
+    els.appShell.hidden = false;
+    els.confirmButton.textContent = "Guardar pedido local";
+    supabaseConnectionState = "disabled";
+    render();
+    renderUserContext();
+    els.identityName.textContent = "Modo local";
+    els.identityContext.textContent = "Este dispositivo";
+    setLocalSaveState("saved");
+    renderStorageStatus();
+  } catch (error) {
+    // Si falla el almacenamiento incluso en modo local, no prometer que se guardaron pedidos.
+    console.error("No se pudo iniciar el modo local.", error);
+    showLogin("No se pudo iniciar el almacenamiento local. Compruebe el navegador.");
+  } finally {
+    enteringLocalMode = false;
   }
 }
 
@@ -405,6 +491,7 @@ function bindEvents() {
     els.itemsList.addEventListener(eventName, handleItemEdit);
   });
   els.itemsList.addEventListener("click", handleItemAction);
+  els.itemGrouping.addEventListener("change", renderItems);
 
   [els.historySearch, els.historyStatus, els.historyDate].forEach((input) => {
     input.addEventListener("input", resetAndRenderHistory);
@@ -606,11 +693,12 @@ async function saveActiveContext() {
 }
 
 async function handleLogout() {
+  if (guestMode) return showLogin();
   const pending = state?.syncQueue?.filter((entry) => entry.status !== "synced").length || 0;
   if (pending && !window.confirm(`Hay ${pending} cambio(s) pendiente(s) de sincronizar. Se conservarán en este dispositivo. ¿Cerrar sesión?`)) return;
   try {
     await signOut();
-    showLogin();
+    await enterLocalMode();
   } catch (error) {
     toast(error.message || "No se pudo cerrar la sesión.");
   }
@@ -967,10 +1055,16 @@ async function confirmOrder() {
     toast(validation.errors[0]);
     return;
   }
+  if (guestMode) {
+    if (!(await autoSaveOrder())) return;
+    toast("Pedido guardado en este dispositivo. Puede descargarlo o compartirlo; conecte una cuenta autorizada para el envío por correo.");
+    render();
+    return;
+  }
   await ensureServerRequisitionNumber();
   markConfirmed(state.current);
   if (!(await saveOrderAndQueue())) return;
-  toast("Pedido enviado correctamente.");
+  toast("Pedido confirmado y en cola para sincronizar.");
   render();
 }
 
@@ -1109,7 +1203,7 @@ async function saveOrderAndQueue() {
       markPendingSync(state.current);
       state.recentNames = await rememberName(state.current.requestedBy, state.recentNames);
       state.requisitions = await upsertRequisition(state.current, state.requisitions);
-      state.syncQueue = await queueSyncChange(
+      state.syncQueue = guestMode ? state.syncQueue : await queueSyncChange(
         "requisition",
         { id: state.current.id },
         state.syncQueue
@@ -1138,7 +1232,7 @@ async function autoSaveOrder() {
     await enqueueLocalSave(async () => {
       markPendingSync(state.current);
       state.requisitions = await upsertRequisition(state.current, state.requisitions);
-      state.syncQueue = await queueSyncChange(
+      state.syncQueue = guestMode ? state.syncQueue : await queueSyncChange(
         "requisition",
         { id: state.current.id },
         state.syncQueue
@@ -1163,6 +1257,7 @@ function scheduleAutoSave() {
 }
 
 function scheduleAutoSync() {
+  if (guestMode) return;
   if (
     !navigator.onLine ||
     !state.settings.supabase.autoSync ||
@@ -1236,7 +1331,7 @@ async function preserveCurrentOrder() {
     await enqueueLocalSave(async () => {
       markPendingSync(state.current);
       state.requisitions = await upsertRequisition(state.current, state.requisitions);
-      state.syncQueue = await queueSyncChange(
+      state.syncQueue = guestMode ? state.syncQueue : await queueSyncChange(
         "requisition",
         { id: state.current.id },
         state.syncQueue
@@ -1616,6 +1711,11 @@ async function downloadCloudToLocal() {
 }
 
 async function verifySupabaseConnection() {
+  if (guestMode) {
+    supabaseConnectionState = "disabled";
+    renderConnection();
+    return;
+  }
   if (!navigator.onLine) {
     supabaseConnectionState = "offline";
     renderConnection();
@@ -1646,6 +1746,7 @@ async function verifySupabaseConnection() {
 }
 
 async function performSupabaseSync(silent = false, downloadAfter = true) {
+  if (guestMode) return;
   if (isCloudSyncing || !navigator.onLine || !isSupabaseReady(state.settings.supabase)) return;
   window.clearTimeout(autoSyncTimer);
   try {
@@ -1737,6 +1838,7 @@ async function performSupabaseSync(silent = false, downloadAfter = true) {
 }
 
 async function performSupabaseDownload(silent = false) {
+  if (guestMode) return;
   if (isCloudSyncing || !navigator.onLine || !isSupabaseReady(state.settings.supabase)) return;
   try {
     isCloudSyncing = true;
@@ -2088,6 +2190,7 @@ function renderSummary() {
   els.statusBadge.textContent = STATUS[state.current.status] || state.current.status;
   els.statusBadge.className = `state-badge ${state.current.status}`;
   els.confirmButton.hidden = !["draft", "review"].includes(state.current.status);
+  els.confirmButton.textContent = guestMode ? "Guardar pedido local" : "Enviar pedido";
   const editable = ["draft", "review"].includes(state.current.status);
   els.voiceButton.disabled = !editable;
   els.transcriptInput.disabled = !editable;
@@ -2107,8 +2210,22 @@ function renderItems() {
   els.itemsList.innerHTML = "";
   els.itemCount.textContent = String(state.current.items.length);
   const units = unitOptions();
-  const orderedItems = [...state.current.items].sort((left, right) => Number(right.needsReview) - Number(left.needsReview));
-  orderedItems.forEach((item, index) => {
+  const grouped = els.itemGrouping.value === "family";
+  const itemCategory = (item) => state.catalog.find((product) =>
+    (item.productId && product.id === item.productId) || (item.productCode && product.code === item.productCode)
+  )?.category || "Sin clasificar";
+  const orderedItems = state.current.items.map((item) => ({ item, category: grouped ? itemCategory(item) : "" }))
+    .sort((left, right) => left.category.localeCompare(right.category, "es")
+      || Number(right.item.needsReview) - Number(left.item.needsReview));
+  let lastCategory;
+  orderedItems.forEach(({ item, category }, index) => {
+    if (grouped && category !== lastCategory) {
+      const heading = document.createElement("h3");
+      heading.className = "item-family-heading";
+      heading.textContent = category;
+      els.itemsList.append(heading);
+      lastCategory = category;
+    }
     const editable = ["draft", "review"].includes(state.current.status);
     const disabled = editable ? "" : "disabled";
     const card = document.createElement("article");
@@ -2438,15 +2555,15 @@ function renderConnection() {
     offline: "Sin conexión",
     disabled: "Desactivado"
   };
-  const currentState = online ? supabaseConnectionState : "offline";
-  els.connectionBadge.textContent = labels[currentState] || labels.error;
+  const currentState = guestMode ? "disabled" : online ? supabaseConnectionState : "offline";
+  els.connectionBadge.textContent = guestMode ? "Solo dispositivo" : labels[currentState] || labels.error;
   els.connectionBadge.classList.toggle("online", currentState === "connected");
   els.connectionBadge.classList.toggle("error", currentState === "error");
   els.supabaseStatus.textContent = cloudLabels[currentState] || cloudLabels.error;
   els.supabaseStatus.className = `cloud-status ${
     currentState === "connected" ? "ready" : currentState
   }`;
-  els.networkState.textContent = labels[currentState] || labels.error;
+  els.networkState.textContent = guestMode ? "Uso local" : labels[currentState] || labels.error;
   els.localCount.textContent = String(state.requisitions.length);
   els.pendingCount.textContent = String(state.syncQueue.length);
   els.lastSync.textContent = state.settings.supabase.lastSyncAt
@@ -2494,7 +2611,7 @@ async function persistCurrent() {
 }
 
 function markPendingSync(requisition) {
-  requisition.syncStatus = "pending";
+  requisition.syncStatus = guestMode ? "local" : "pending";
 }
 
 async function persistCurrentSafely() {

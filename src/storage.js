@@ -1,9 +1,9 @@
-import { DEFAULT_CATALOG, normalizeCatalog, normalizeText } from "./catalog.js?v=2.0.0-rc.14";
-import { PUBLIC_APP_CONFIG } from "./config.js?v=2.0.0-rc.14";
-import { IndexedDbRepository, IndexedDbUnavailableError } from "./db/indexeddb.js?v=2.0.0-rc.14";
-import { migrateV10ToIndexedDb } from "./db/migrate-v10.js?v=2.0.0-rc.14";
-import { createRequisition, normalizeRequisition } from "./requisitions.js?v=2.0.0-rc.14";
-import { canSeeRequisitionLocally, hasRole } from "./auth/permissions.js?v=2.0.0-rc.14";
+import { DEFAULT_CATALOG, normalizeCatalog, normalizeText } from "./catalog.js?v=2.0.0-rc.15";
+import { PUBLIC_APP_CONFIG } from "./config.js?v=2.0.0-rc.15";
+import { IndexedDbRepository, IndexedDbUnavailableError } from "./db/indexeddb.js?v=2.0.0-rc.15";
+import { migrateV10ToIndexedDb } from "./db/migrate-v10.js?v=2.0.0-rc.15";
+import { createRequisition, normalizeRequisition } from "./requisitions.js?v=2.0.0-rc.15";
+import { canSeeRequisitionLocally, hasRole } from "./auth/permissions.js?v=2.0.0-rc.15";
 
 export const STORAGE_KEYS = Object.freeze({
   requisitions: "requisiciones-voz:requisitions:v1",
@@ -179,6 +179,15 @@ export async function loadRequisitions(options = {}) {
       hasMore: offset + items.length < requisitions.length
     };
   }
+  if (activeContext?.userId === "local-guest") {
+    const entries = (await repository.getRequisitions()).map(normalizeRequisition)
+      .filter((entry) => canSeeRequisitionLocally(activeContext, entry));
+    if (options.limit == null) return entries;
+    const offset = Number(options.offset) || 0;
+    const limit = Number(options.limit) || 20;
+    return { items: entries.slice(offset, offset + limit), total: entries.length, offset,
+      nextOffset: offset + limit < entries.length ? offset + limit : null };
+  }
   const result = await repository.getRequisitions(options);
   if (Array.isArray(result)) return result.map(normalizeRequisition);
   return { ...result, items: result.items.map(normalizeRequisition) };
@@ -188,7 +197,9 @@ export async function getRequisition(id) {
   await initializeStorage();
   if (repository) {
     const requisition = await repository.getRequisition(id);
-    return requisition ? normalizeRequisition(requisition) : null;
+    const entry = requisition ? normalizeRequisition(requisition) : null;
+    if (activeContext?.userId === "local-guest" && !canSeeRequisitionLocally(activeContext, entry)) return null;
+    return entry;
   }
   return loadLegacyRequisitions().find((entry) => entry.id === id) || null;
 }

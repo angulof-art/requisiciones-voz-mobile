@@ -1,5 +1,5 @@
-import { normalizeText, scoreProductName } from "./catalog.js?v=2.0.0-rc.14";
-import { parseRequisitionText } from "./parser.js?v=2.0.0-rc.14";
+import { normalizeText, scoreProductName } from "./catalog.js?v=2.0.0-rc.15";
+import { parseRequisitionText } from "./parser.js?v=2.0.0-rc.15";
 
 export function processVoiceRequest(text, currentItems = [], catalog = []) {
   const originalText = String(text || "").trim();
@@ -27,11 +27,15 @@ export function processVoiceRequest(text, currentItems = [], catalog = []) {
     return updateContextItem("add-context", contextualAdd[1], items, catalog, true);
   }
 
-  const addMore = normalized.match(/\b(?:agregue|agrega|sume|sumar|ponga)\s+(.+?)\s+mas\s+(?:de\s+|al\s+|a\s+la\s+)?(.+)$/);
+  const addMore = normalized.match(/^(?:(?:y\s+)?(?:agregue|agrega|sume|sumar|ponga)\s+)?(.+?)\s+(?:mas|extra)\s+(?:de\s+|al\s+|a\s+la\s+)?(.+)$/);
   if (addMore) {
-    const target = findItem(items, addMore[2]);
-    if (!target) return result("none", items, [], { type: "add-more" }, "No encontre el producto que desea aumentar.");
-    const parsed = parseRequisitionText(`${addMore[1]} de ${target.productName}`, catalog).items[0];
+    const exactName = normalizeText(addMore[2]).replace(/^(?:el|la|los|las)\s+/, "");
+    const candidates = items.filter((item) => normalizeText(item.productName) === exactName);
+    if (!candidates.length) return result("none", items, [], { type: "add-more" }, "Indique el nombre exacto del producto ya agregado.");
+    const parsed = parseRequisitionText(`${addMore[1]} de ${candidates[0].productName}`, catalog).items[0];
+    const matching = parsed?.unitExplicit ? candidates.filter((item) => item.unit === parsed.unit) : candidates;
+    if (matching.length !== 1) return result("none", items, [], { type: "add-more" }, "No se sumaron cantidades: indique una línea con la misma unidad.");
+    const target = matching[0];
     if (!parsed?.quantity) return result("none", items, [], { type: "add-more" }, "No pude identificar la cantidad adicional.");
     target.quantity = Number(target.quantity) + parsed.quantity;
     target.requestedQuantity = target.quantity;
@@ -89,6 +93,9 @@ function updateContextItem(action, quantityText, items, catalog, add) {
   if (!target) return result("none", items, [], { type: action }, "No hay un producto anterior como referencia.");
   const parsed = parseRequisitionText(`${quantityText} de ${target.productName}`, catalog).items[0];
   if (!parsed?.quantity) return result("none", items, [], { type: action }, "No pude identificar la cantidad.");
+  if (add && parsed.unitExplicit && parsed.unit !== target.unit) {
+    return result("none", items, [], { type: action }, "No se pueden sumar unidades diferentes.");
+  }
   target.quantity = add ? Number(target.quantity) + parsed.quantity : parsed.quantity;
   target.requestedQuantity = target.quantity;
   if (parsed.unitExplicit) target.unit = parsed.unit;
@@ -102,7 +109,7 @@ function updateNamedItem(action, query, quantityText, items, catalog, replacemen
   if (!parsed?.quantity) return result("none", items, [], { type: action }, "No pude identificar la cantidad nueva.");
   target.quantity = parsed.quantity;
   target.requestedQuantity = parsed.quantity;
-  if (parsed.unit) target.unit = parsed.unit;
+  if (parsed.unitExplicit && parsed.unit) target.unit = parsed.unit;
   target.needsReview = Boolean(parsed.needsReview && !target.productId);
   return result(action, items, [target], { type: action }, `${target.productName} actualizado a ${target.quantity} ${target.unit}.`);
 }

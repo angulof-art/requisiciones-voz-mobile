@@ -30,6 +30,10 @@ async function login(page, email) {
     if (message.type() === "error") consoleErrors.push(message.text());
   });
   for (let attempt = 0; attempt < 3; attempt += 1) {
+    if (await page.locator("#authGate").isHidden()) {
+      await page.locator("#connectAccountButton").waitFor({ state: "visible", timeout: 20_000 });
+      await page.locator("#connectAccountButton").click();
+    }
     await page.waitForFunction(() => {
       const status = document.querySelector("#authStatus")?.textContent || "";
       return /Ingrese|Sin conexión/.test(status) && !document.querySelector("#loginButton")?.disabled;
@@ -61,7 +65,7 @@ async function login(page, email) {
 async function logout(page) {
   await page.locator('[data-target="profile"]').click();
   await page.locator("#logoutButton").click();
-  await page.locator("#authGate").waitFor({ state: "visible", timeout: 15_000 });
+  await page.locator("#connectAccountButton").waitFor({ state: "visible", timeout: 15_000 });
 }
 
 async function getOrderSnapshot(page) {
