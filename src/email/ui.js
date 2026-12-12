@@ -11,9 +11,9 @@ import {
   setRecipientSelected,
   splitItemsByDistribution,
   validateDistribution
-} from "./distribution.js?v=2.0.0-rc.14";
-import { buildEmailPreview, escapeHtml } from "./preview.js?v=2.0.0-rc.14";
-import { dedupeRequisitionItemsById } from "../requisitions.js?v=2.0.0-rc.14";
+} from "./distribution.js?v=2.0.0-rc.15";
+import { buildEmailPreview, escapeHtml } from "./preview.js?v=2.0.0-rc.15";
+import { dedupeRequisitionItemsById } from "../requisitions.js?v=2.0.0-rc.15";
 import {
   emailErrorMessage,
   loadEmailConfiguration,
@@ -25,12 +25,12 @@ import {
   saveGroupRecipients,
   sendRequisitionEmail,
   unsendableStatusMessage
-} from "./api.js?v=2.0.0-rc.14";
+} from "./api.js?v=2.0.0-rc.15";
 import {
   EMAIL_PERMISSIONS,
   canManageEmailDistribution,
   hasEmailPermission
-} from "./permissions.js?v=2.0.0-rc.14";
+} from "./permissions.js?v=2.0.0-rc.15";
 
 export function getEmailButtonState({ permitted, status = "draft", online = true, syncStatus = "pending" }) {
   const awaitingSubmission = ["draft", "review"].includes(status);
@@ -462,7 +462,7 @@ export function createEmailDistributionController(options) {
       model.sends = await loadEmailSendHistory(model.requisition.id);
       renderHistory();
       const recipientCount = results.reduce((total, result) => total + Number(result?.recipientCount || 0), 0);
-      options.toast(`Correo enviado correctamente a ${recipientCount} destinatario(s).`);
+      options.toast(`El proveedor aceptó el correo para ${recipientCount} destinatario(s).`);
       closeDialog();
     } catch (error) {
       let message = friendlyError(error, "No se pudo enviar el correo.");

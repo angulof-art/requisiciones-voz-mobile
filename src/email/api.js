@@ -1,4 +1,4 @@
-import { getSupabaseClient } from "../auth/client.js?v=2.0.0-rc.14";
+import { getSupabaseClient } from "../auth/client.js?v=2.0.0-rc.15";
 
 export async function loadEmailConfiguration(organizationId, options = {}) {
   const client = getSupabaseClient();
@@ -157,6 +157,15 @@ export async function sendRequisitionEmail(payload) {
     });
     throw normalized;
   }
+  if (!data || data.status !== "sent") {
+    const failed = data?.status === "failed";
+    const error = new Error(failed
+      ? "El último intento de correo falló. Revise el estado del remitente antes de volver a enviar."
+      : "El proveedor todavía no confirmó el envío. Consulte el historial antes de intentar nuevamente.");
+    error.code = failed ? "email_attempt_failed" : "email_send_unconfirmed";
+    error.isSafeForUser = true;
+    throw error;
+  }
   return data;
 }
 
@@ -189,7 +198,16 @@ export function emailErrorMessage(code, status = "") {
     invalid_email: "Hay una dirección de correo inválida. Revise los destinatarios.",
     rate_limit: "Se realizaron varios envíos en poco tiempo. Espere un momento e inténtelo nuevamente.",
     permission_denied: "No tiene permiso para enviar este pedido por correo.",
-    membership_required: "Su cuenta no tiene una membresía activa para enviar correos. Contacte al administrador."
+    membership_required: "Su cuenta no tiene una membresía activa para enviar correos. Contacte al administrador.",
+    provider_403: "El proveedor rechazó el correo (403). Un administrador debe verificar el dominio remitente en Resend.",
+    provider_testing_only: "El remitente está en modo de prueba y no puede escribir a esos destinatarios. Configure un dominio verificado en Resend.",
+    sender_domain_unverified: "El dominio del remitente no está verificado en Resend. El administrador debe completar la verificación DNS.",
+    provider_auth_invalid: "La credencial del proveedor de correos venció o es incorrecta. Contacte al administrador.",
+    provider_rate_limit: "Se alcanzó el límite de envíos del proveedor. Consulte su cuota.",
+    provider_transport_uncertain: "No se pudo confirmar la entrega al proveedor. Revise el historial antes de reenviar.",
+    provider_acceptance_uncertain: "El proveedor no confirmó un ID de mensaje. Revise el historial antes de reenviar.",
+    email_attempt_failed: "El intento anterior falló; revise el proveedor de correo antes de reenviar.",
+    email_send_unconfirmed: "El correo sigue en proceso o no se pudo confirmar; revise el historial antes de reenviar."
   }[code] || "No se pudo enviar el correo. Inténtelo nuevamente o contacte al administrador.";
 }
 
