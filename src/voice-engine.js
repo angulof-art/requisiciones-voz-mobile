@@ -1,5 +1,5 @@
-import { normalizeText, scoreProductName } from "./catalog.js?v=2.0.0-rc.15";
-import { parseRequisitionText } from "./parser.js?v=2.0.0-rc.15";
+import { normalizeText, scoreProductName } from "./catalog.js?v=2.0.0-rc.16";
+import { parseRequisitionText } from "./parser.js?v=2.0.0-rc.16";
 
 export function processVoiceRequest(text, currentItems = [], catalog = []) {
   const originalText = String(text || "").trim();

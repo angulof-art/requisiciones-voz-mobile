@@ -4,8 +4,8 @@ import {
   normalizeCatalogProduct,
   parseList,
   unitOptions
-} from "./catalog.js?v=2.0.0-rc.15";
-import { downloadExcel, downloadPdf, shareRequisition } from "./exporters.js?v=2.0.0-rc.15";
+} from "./catalog.js?v=2.0.0-rc.16";
+import { downloadExcel, downloadPdf, shareRequisition } from "./exporters.js?v=2.0.0-rc.16";
 import {
   STATUS,
   addChange,
@@ -23,7 +23,7 @@ import {
   normalizeItem,
   validateRequisition,
   validateRequisitionItem
-} from "./requisitions.js?v=2.0.0-rc.15";
+} from "./requisitions.js?v=2.0.0-rc.16";
 import {
   clearCurrentRequisition,
   getStorageDiagnostics,
@@ -40,14 +40,14 @@ import {
   saveSettings,
   saveSyncQueue,
   upsertRequisition
-} from "./storage.js?v=2.0.0-rc.15";
+} from "./storage.js?v=2.0.0-rc.16";
 import {
   claimLegacyLocalData,
   initializeStorage,
   loadCachedAuthContext,
   saveCachedAuthContext,
   setStorageContext
-} from "./storage.js?v=2.0.0-rc.15";
+} from "./storage.js?v=2.0.0-rc.16";
 import {
   classifySupabaseError,
   fetchProductAliases,
@@ -61,27 +61,27 @@ import {
   syncAllToSupabase,
   testSupabase,
   validatePublishableKey
-} from "./supabase.js?v=2.0.0-rc.15";
-import { getSupabaseClient } from "./auth/client.js?v=2.0.0-rc.15";
-import { loadUserContextWithRetry, selectActiveContext } from "./auth/context.js?v=2.0.0-rc.15";
-import { PERMISSIONS, hasPermission, hasRole } from "./auth/permissions.js?v=2.0.0-rc.15";
+} from "./supabase.js?v=2.0.0-rc.16";
+import { getSupabaseClient } from "./auth/client.js?v=2.0.0-rc.16";
+import { loadUserContextWithRetry, selectActiveContext } from "./auth/context.js?v=2.0.0-rc.16";
+import { PERMISSIONS, hasPermission, hasRole } from "./auth/permissions.js?v=2.0.0-rc.16";
 import {
   onAuthStateChange,
   restoreSession,
   signInWithPassword,
   signOut
-} from "./auth/session.js?v=2.0.0-rc.15";
-import { enrichCatalogWithAliases, processVoiceRequest } from "./voice-engine.js?v=2.0.0-rc.15";
-import { buildOperationalReport } from "./reports.js?v=2.0.0-rc.15";
-import { createEmailDistributionController } from "./email/ui.js?v=2.0.0-rc.15";
+} from "./auth/session.js?v=2.0.0-rc.16";
+import { enrichCatalogWithAliases, processVoiceRequest } from "./voice-engine.js?v=2.0.0-rc.16";
+import { buildOperationalReport } from "./reports.js?v=2.0.0-rc.16";
+import { createEmailDistributionController } from "./email/ui.js?v=2.0.0-rc.16";
 import {
   FULFILLMENT_STATUS,
   deriveRequisitionFulfillmentStatus,
   resolveRequiredAt,
   transitionRequisition,
   updateItemFulfillment
-} from "./workflow.js?v=2.0.0-rc.15";
-import { APP_VERSION } from "./version.js?v=2.0.0-rc.15";
+} from "./workflow.js?v=2.0.0-rc.16";
+import { APP_VERSION } from "./version.js?v=2.0.0-rc.16";
 
 let state = null;
 let appSession = null;
@@ -92,6 +92,11 @@ let eventsBound = false;
 let authSubscription = null;
 const undoStack = [];
 let recognition = null;
+const isAppleTouchDevice = /iPhone|iPad|iPod/.test(navigator.userAgent)
+  || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const tapToTalk = isAppleTouchDevice || window.matchMedia("(pointer: coarse)").matches;
+let recognitionStartTimer = null;
+let recognitionStarting = false;
 let isListening = false;
 let replaceIndex = null;
 let speechSessionBaseText = "";
@@ -467,10 +472,14 @@ function bindEvents() {
     scheduleAutoSave();
   });
 
-  els.voiceButton.addEventListener("pointerdown", startPressToTalk);
-  els.voiceButton.addEventListener("pointerup", stopPressToTalk);
-  els.voiceButton.addEventListener("pointercancel", stopPressToTalk);
-  els.voiceButton.addEventListener("keydown", handleVoiceKeyboard);
+  if (tapToTalk) {
+    els.voiceButton.addEventListener("click", toggleSpeech);
+  } else {
+    els.voiceButton.addEventListener("pointerdown", startPressToTalk);
+    els.voiceButton.addEventListener("pointerup", stopPressToTalk);
+    els.voiceButton.addEventListener("pointercancel", stopPressToTalk);
+    els.voiceButton.addEventListener("keydown", handleVoiceKeyboard);
+  }
   els.processTranscriptButton.addEventListener("click", processTranscript);
   els.retryLocalSaveButton.addEventListener("click", autoSaveOrder);
   els.addRowButton.addEventListener("click", addManualRow);
@@ -1938,29 +1947,40 @@ async function resolvePendingRequisitionSync(requisitionId) {
 
 function setupSpeechRecognition() {
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SpeechRecognition) {
+  try {
+    if (SpeechRecognition) recognition = new SpeechRecognition();
+  } catch {
+    recognition = null;
+  }
+  if (!recognition) {
     els.voiceButton.disabled = true;
     els.voicePrimary.textContent = "Voz no disponible";
-    els.voiceSecondary.textContent = "Escriba el pedido manualmente";
-    els.speechStatus.textContent = "Este navegador no admite reconocimiento de voz.";
+    els.voiceSecondary.textContent = "Use el micrófono del teclado";
+    els.speechStatus.textContent = "Este navegador no admite el micrófono de la app. Toque el cuadro de texto y use el micrófono del teclado.";
     return;
   }
-  recognition = new SpeechRecognition();
-  recognition.lang = "es-CR";
-  recognition.continuous = true;
-  recognition.interimResults = true;
+  stopSpeechUi();
+  recognition.lang = isAppleTouchDevice ? "es-MX" : "es-CR";
+  recognition.continuous = !isAppleTouchDevice;
+  recognition.interimResults = !isAppleTouchDevice;
   recognition.maxAlternatives = 1;
   recognition.onstart = () => {
+    window.clearTimeout(recognitionStartTimer);
+    recognitionStarting = false;
+    if (!dictationSessionActive) {
+      try { recognition.abort(); } catch { /* The browser closed the session. */ }
+      return;
+    }
     isListening = true;
     els.voiceButton.classList.add("listening");
     els.voiceButton.setAttribute("aria-pressed", "true");
     els.voicePrimary.textContent = "Escuchando";
-    els.voiceSecondary.textContent = "Suelte para terminar";
+    els.voiceSecondary.textContent = tapToTalk ? "Toque para terminar" : "Suelte para terminar";
     els.speechStatus.textContent = "Escuchando... puede dictar varios productos.";
   };
   recognition.onerror = (event) => {
     const error = event.error || "desconocido";
-    if (error === "no-speech" && dictationSessionActive) {
+    if (error === "no-speech" && dictationSessionActive && !isAppleTouchDevice) {
       els.speechStatus.textContent = "Sigo escuchando... continúe con el pedido.";
       return;
     }
@@ -1971,8 +1991,10 @@ function setupSpeechRecognition() {
     stopSpeechUi();
   };
   recognition.onend = () => {
+    window.clearTimeout(recognitionStartTimer);
+    recognitionStarting = false;
     isListening = false;
-    if (dictationSessionActive && Date.now() < dictationDeadline) {
+    if (!isAppleTouchDevice && dictationSessionActive && Date.now() < dictationDeadline) {
       els.speechStatus.textContent = "Pausa detectada. Sigo escuchando...";
       window.clearTimeout(recognitionRestartTimer);
       recognitionRestartTimer = window.setTimeout(startRecognitionChunk, 250);
@@ -1981,6 +2003,7 @@ function setupSpeechRecognition() {
     finishDictationSession();
   };
   recognition.onresult = (event) => {
+    if (!dictationSessionActive && !dictationEndingNormally) return;
     let finalText = "";
     let interimText = "";
     for (let index = event.resultIndex; index < event.results.length; index += 1) {
@@ -2077,21 +2100,37 @@ function startRecognitionChunk() {
     return;
   }
   try {
+    recognitionStarting = true;
+    els.speechStatus.textContent = "Activando micrófono…";
+    window.clearTimeout(recognitionStartTimer);
+    recognitionStartTimer = window.setTimeout(() => {
+      if (!recognitionStarting) return;
+      cancelDictationSession();
+      els.speechStatus.textContent = "El micrófono no inició. Revise el permiso del navegador o use el micrófono del teclado.";
+    }, 15000);
     recognition.start();
   } catch (error) {
     if (error.name === "InvalidStateError") return;
     dictationSessionActive = false;
     clearDictationTimers();
     stopSpeechUi();
-    els.speechStatus.textContent = error.message;
+    els.speechStatus.textContent = "No se pudo iniciar el micrófono. Use el micrófono del teclado o revise los permisos.";
   }
 }
 
 function stopDictationSession() {
   const wasActive = dictationSessionActive || isListening;
+  const wasStarting = recognitionStarting;
   if (wasActive) dictationEndingNormally = true;
   dictationSessionActive = false;
   clearDictationTimers();
+  if (wasStarting && !isListening) {
+    dictationEndingNormally = false;
+    try { recognition.abort(); } catch { /* Nothing to stop yet. */ }
+    finishDictationSession();
+    els.speechStatus.textContent = "Dictado cancelado.";
+    return;
+  }
   if (isListening) {
     try {
       recognition.stop();
@@ -2106,9 +2145,10 @@ function stopDictationSession() {
 function cancelDictationSession() {
   dictationSessionActive = false;
   dictationEndingNormally = false;
+  const recognizerActive = isListening || recognitionStarting;
   clearDictationTimers();
   speechSessionFinalText = "";
-  if (isListening) {
+  if (recognizerActive) {
     try {
       recognition.abort();
     } catch {
@@ -2134,6 +2174,9 @@ function finishDictationSession() {
 }
 
 function clearDictationTimers() {
+  window.clearTimeout(recognitionStartTimer);
+  recognitionStartTimer = null;
+  recognitionStarting = false;
   window.clearTimeout(dictationStopTimer);
   window.clearTimeout(recognitionRestartTimer);
   dictationStopTimer = null;
@@ -2144,17 +2187,17 @@ function stopSpeechUi() {
   isListening = false;
   els.voiceButton.classList.remove("listening");
   els.voiceButton.setAttribute("aria-pressed", "false");
-  els.voicePrimary.textContent = "Mantenga y hable";
+  els.voicePrimary.textContent = tapToTalk ? "Toque y hable" : "Mantenga y hable";
   els.voiceSecondary.textContent = "Puede pedir varios productos";
 }
 
 function describeSpeechError(error) {
   const messages = {
-    "not-allowed": "No se autorizó el micrófono. Revise el permiso del navegador o escriba el pedido.",
+    "not-allowed": "No se autorizó el micrófono. Revise el permiso del sitio o use el micrófono del teclado.",
     "service-not-allowed": "El navegador bloqueó el reconocimiento de voz. Puede escribir el pedido.",
     "audio-capture": "No se encontró un micrófono disponible. Puede escribir el pedido.",
     network: "La voz necesita conexión en este navegador. El pedido manual sigue disponible.",
-    "language-not-supported": "Este navegador no admite reconocimiento en español de Costa Rica.",
+    "language-not-supported": "El navegador no admite ese idioma para el dictado. Use el micrófono del teclado.",
     "no-speech": "No se detectó voz. Toque Dictar e inténtelo nuevamente.",
     aborted: "El dictado se detuvo. Puede continuar cuando esté listo."
   };
@@ -2192,7 +2235,7 @@ function renderSummary() {
   els.confirmButton.hidden = !["draft", "review"].includes(state.current.status);
   els.confirmButton.textContent = guestMode ? "Guardar pedido local" : "Enviar pedido";
   const editable = ["draft", "review"].includes(state.current.status);
-  els.voiceButton.disabled = !editable;
+  els.voiceButton.disabled = !editable || !recognition;
   els.transcriptInput.disabled = !editable;
   els.processTranscriptButton.disabled = !editable;
   els.addRowButton.disabled = !editable;
