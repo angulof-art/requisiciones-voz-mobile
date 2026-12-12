@@ -7,6 +7,7 @@ const ASSETS = [
   `./?${APP_ASSET_QUERY}`,
   `./index.html?${APP_ASSET_QUERY}`,
   `./styles.css?${APP_ASSET_QUERY}`,
+  `./styles-pro.css?${APP_ASSET_QUERY}`,
   `./src/app.js?${APP_ASSET_QUERY}`,
   `./src/auth/client.js?${APP_ASSET_QUERY}`,
   `./src/auth/context.js?${APP_ASSET_QUERY}`,
