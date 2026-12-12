@@ -157,7 +157,7 @@ const providerSuccess = await new ResendEmailProvider().sendEmail({ to: ["valid@
 assert.equal(providerSuccess.messageId, "provider-message-1");
 assert.deepEqual(providerPayload.to, ["valid@example.test"]);
 globalThis.fetch = async () => new Response("provider error body", { status: 500 });
-await assert.rejects(() => new ResendEmailProvider().sendEmail({ to: ["valid@example.test"], cc: [], bcc: [], subject: "REQ", html: "ok", idempotencyKey: "idempotency-test" }), /proveedor no acepto/i);
+await assert.rejects(() => new ResendEmailProvider().sendEmail({ to: ["valid@example.test"], cc: [], bcc: [], subject: "REQ", html: "ok", idempotencyKey: "idempotency-test" }), { code: "provider_500" });
 globalThis.fetch = originalFetch;
 
 const auditedRecipients = [
