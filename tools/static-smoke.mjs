@@ -77,7 +77,7 @@ assert.ok(index.includes('id="emailAdminRoot"'));
 assert.ok(index.includes("Organización y accesos"));
 assert.ok(app.includes("SpeechRecognition") && app.includes("es-CR"));
 assert.ok(app.includes("describeSpeechError"));
-assert.ok(app.includes("recognition.continuous = !isAppleTouchDevice"));
+assert.ok(app.includes("recognizer.continuous = !isAppleTouchDevice"));
 assert.ok(app.includes("dictationDeadline = Date.now() + 45000"));
 assert.ok(app.includes("appendFinalSpeechSegment"));
 assert.equal(app.includes("finalText || interimText"), false);

@@ -1,5 +1,10 @@
 # Pedidos por Voz V2
 
+## Candidata 2.0.0-rc.19
+
+- En iPhone y iPad, cada intento en Safari usa una sesión de dictado nueva. La app conserva la transcripción parcial para que pueda revisarla.
+- La aplicación instalada en la pantalla de inicio abre el dictado del teclado. Safari también ofrece esa opción si el micrófono de la app falla.
+
 ## Candidata 2.0.0-rc.18
 
 - Los conflictos de sincronización muestran el estado, la revisión y los productos de la copia local y de Supabase.

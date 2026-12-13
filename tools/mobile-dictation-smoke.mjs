@@ -1,20 +1,32 @@
 import assert from "node:assert/strict";
-import { chromium, devices } from "playwright-core";
+import { chromium, devices, webkit } from "playwright-core";
 
-const browser = await chromium.launch({
-  executablePath: process.env.CHROME_PATH || "/usr/bin/chromium",
-  args: ["--no-sandbox"]
-});
-const base = "http://127.0.0.1:4177/";
+const browser = process.env.QA_BROWSER === "webkit"
+  ? await webkit.launch()
+  : await chromium.launch({
+    executablePath: process.env.CHROME_PATH || "/usr/bin/chromium",
+    args: ["--no-sandbox"]
+  });
+const base = process.env.QA_URL || "http://127.0.0.1:4177/";
 try {
   const context = await browser.newContext({ ...devices["iPhone 13"], serviceWorkers: "block" });
   await context.route("**/*", route => route.request().url().startsWith(base) ? route.continue() : route.abort());
   await context.addInitScript(() => {
     window.SpeechRecognition = undefined;
+    window.speechOptions = {};
+    window.speechSessions = [];
     window.webkitSpeechRecognition = class {
-      constructor() { window.fakeSpeech = this; this.starts = 0; this.aborts = 0; }
-      start() { this.starts++; if (!this.suppressStart) this.onstart(); }
-      stop() { if (!this.suppressEnd) this.onend(); }
+      constructor() {
+        window.fakeSpeech = this;
+        window.speechSessions.push(this);
+        this.starts = 0;
+        this.aborts = 0;
+      }
+      start() {
+        if (++this.starts > 1) throw new DOMException("Already started", "InvalidStateError");
+        if (!speechOptions.suppressStart) this.onstart();
+      }
+      stop() { if (!speechOptions.suppressEnd) this.onend(); }
       abort() { this.aborts++; this.onend(); }
       finish(text) {
         const result = [{ transcript: text }];
@@ -25,6 +37,7 @@ try {
     };
   });
   const page = await context.newPage();
+  await page.clock.install();
   await page.goto(base);
   await page.locator("#voiceButton").tap();
   assert.deepEqual(await page.evaluate(() => ({
@@ -39,23 +52,34 @@ try {
   await page.locator("#voiceButton").tap();
   await page.evaluate(() => { fakeSpeech.onerror({ error: "not-allowed" }); fakeSpeech.onend(); });
   assert.match(await page.locator("#speechStatus").textContent(), /micrófono del teclado/);
-  await page.evaluate(() => { fakeSpeech.suppressStart = true; });
   await page.locator("#voiceButton").tap();
+  assert.equal(await page.locator("#transcriptInput").evaluate(input => input === document.activeElement), true);
+  assert.equal(await page.evaluate(() => speechSessions.length), 2);
+
+  await page.evaluate(() => { speechOptions.suppressStart = true; });
+  await page.getByRole("button", { name: "Probar micrófono de la app" }).tap();
+  await page.clock.fastForward(11000);
+  assert.match(await page.locator("#speechStatus").textContent(), /micrófono no inició/);
+  assert.equal(await page.evaluate(() => fakeSpeech.aborts), 1);
+
+  await page.getByRole("button", { name: "Probar micrófono de la app" }).tap();
   await page.locator("#voiceButton").tap();
   assert.equal(await page.evaluate(() => fakeSpeech.aborts), 1);
   assert.match(await page.locator("#speechStatus").textContent(), /cancelado/);
 
-  await page.evaluate(() => { fakeSpeech.suppressStart = false; });
+  await page.evaluate(() => { speechOptions.suppressStart = false; });
   await page.locator("#voiceButton").tap();
+  await page.evaluate(() => speechSessions[1].finish("50 kilos de tomate"));
+  assert.equal(await page.locator("#itemsList .item-card").count(), 1);
   await page.evaluate(() => fakeSpeech.onend());
   assert.match(await page.locator("#speechStatus").textContent(), /Safari no devolvió texto/);
-  await page.locator("#keyboardDictationButton").tap();
+  await page.locator("#voiceButton").tap();
   assert.equal(await page.locator("#transcriptInput").evaluate(input => input === document.activeElement), true);
   await page.locator("#transcriptInput").fill("2 kilos de tomate");
   await page.locator("#processTranscriptButton").tap();
   assert.equal(await page.locator("#itemsList .item-card").count(), 2);
 
-  await page.locator("#voiceButton").tap();
+  await page.getByRole("button", { name: "Probar micrófono de la app" }).tap();
   await page.evaluate(() => {
     const partial = [{ transcript: "3 kilos de cebolla" }];
     partial.isFinal = false;
@@ -67,21 +91,53 @@ try {
   await page.locator("#processTranscriptButton").tap();
   assert.equal(await page.locator("#itemsList .item-card").count(), 3);
 
-  await page.evaluate(() => { fakeSpeech.suppressEnd = true; });
+  await page.evaluate(() => { speechOptions.suppressEnd = true; });
   await page.locator("#voiceButton").tap();
-  await page.locator("#voiceButton").tap();
-  await page.getByText("Safari no devolvió texto. Pruebe Dictar con el teclado.", { exact: true }).waitFor({ timeout: 5500 });
+  await page.evaluate(() => {
+    const confirmed = Object.assign([{ transcript: "2 kilos de zanahoria" }], { isFinal: true });
+    const partial = Object.assign([{ transcript: "1 kilo de chile dulce" }], { isFinal: false });
+    fakeSpeech.onresult({ resultIndex: 0, results: [confirmed, partial] });
+  });
+  const repeatedStop = await page.locator("#voiceButton").evaluate((button) => {
+    const before = speechSessions.length;
+    button.click();
+    button.click();
+    return { before, after: speechSessions.length };
+  });
+  assert.equal(repeatedStop.after, repeatedStop.before);
+  await page.clock.fastForward(3000);
+  assert.equal(await page.locator("#itemsList .item-card").count(), 4);
+  assert.equal(await page.locator("#transcriptInput").inputValue(), "1 kilo de chile dulce");
+  await page.locator("#processTranscriptButton").tap();
+  assert.equal(await page.locator("#itemsList .item-card").count(), 5);
   assert.equal(await page.locator("#voiceButton").getAttribute("aria-pressed"), "false");
+
+  await page.locator("#voiceButton").tap();
+  await page.clock.fastForward(13000);
+  await page.clock.fastForward(3000);
+  assert.match(await page.locator("#speechStatus").textContent(), /Safari no devolvió texto/);
+  assert.match(await page.locator("#voiceButton").textContent(), /Dictar con teclado/);
 
   const unsupported = await browser.newContext({ ...devices["iPhone 13"], serviceWorkers: "block" });
   await unsupported.addInitScript(() => { window.SpeechRecognition = undefined; window.webkitSpeechRecognition = undefined; });
   const fallback = await unsupported.newPage();
   await fallback.goto(base);
   await fallback.locator("#voiceButton").waitFor({ state: "visible" });
-  assert.equal(await fallback.locator("#voiceButton").isEnabled(), false);
+  await fallback.locator("#voiceButton").tap();
+  assert.equal(await fallback.locator("#transcriptInput").evaluate(input => input === document.activeElement), true);
   assert.match(await fallback.locator("#speechStatus").textContent(), /micrófono del teclado/);
-  assert.equal(await fallback.locator("#transcriptInput").isEnabled(), true);
-  console.log("Dictado móvil: resultado final, permiso denegado, cancelación, resultado parcial, sin respuesta y teclado verificados.");
+
+  const installed = await browser.newContext({ ...devices["iPhone 13"], serviceWorkers: "block" });
+  await installed.addInitScript(() => {
+    Object.defineProperty(navigator, "standalone", { value: true });
+    window.webkitSpeechRecognition = class { constructor() { window.usedAppMicrophone = true; } };
+  });
+  const standalone = await installed.newPage();
+  await standalone.goto(base);
+  await standalone.locator("#voiceButton").tap();
+  assert.equal(await standalone.locator("#transcriptInput").evaluate(input => input === document.activeElement), true);
+  assert.equal(await standalone.evaluate(() => Boolean(window.usedAppMicrophone)), false);
+  console.log("Dictado móvil: sesiones nuevas, eventos tardíos, cierre pendiente, texto parcial, permisos y teclado en iPhone verificados.");
 } finally {
   await browser.close();
 }

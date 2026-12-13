@@ -1,4 +1,4 @@
-import { getSupabaseClient } from "./client.js?v=2.0.0-rc.18";
+import { getSupabaseClient } from "./client.js?v=2.0.0-rc.19";
 
 export class UserContextError extends Error {
   constructor(message, code = "context_error") {

@@ -11,9 +11,9 @@ import {
   setRecipientSelected,
   splitItemsByDistribution,
   validateDistribution
-} from "./distribution.js?v=2.0.0-rc.18";
-import { buildEmailPreview, escapeHtml } from "./preview.js?v=2.0.0-rc.18";
-import { dedupeRequisitionItemsById } from "../requisitions.js?v=2.0.0-rc.18";
+} from "./distribution.js?v=2.0.0-rc.19";
+import { buildEmailPreview, escapeHtml } from "./preview.js?v=2.0.0-rc.19";
+import { dedupeRequisitionItemsById } from "../requisitions.js?v=2.0.0-rc.19";
 import {
   canRetryRejectedEmail,
   emailErrorMessage,
@@ -26,12 +26,12 @@ import {
   saveGroupRecipients,
   sendRequisitionEmail,
   unsendableStatusMessage
-} from "./api.js?v=2.0.0-rc.18";
+} from "./api.js?v=2.0.0-rc.19";
 import {
   EMAIL_PERMISSIONS,
   canManageEmailDistribution,
   hasEmailPermission
-} from "./permissions.js?v=2.0.0-rc.18";
+} from "./permissions.js?v=2.0.0-rc.19";
 
 export function getEmailButtonState({ permitted, status = "draft", online = true, syncStatus = "pending" }) {
   const awaitingSubmission = ["draft", "review"].includes(status);
