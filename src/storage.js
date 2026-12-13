@@ -1,9 +1,9 @@
-import { DEFAULT_CATALOG, normalizeCatalog, normalizeText } from "./catalog.js?v=2.0.0-rc.16";
-import { PUBLIC_APP_CONFIG } from "./config.js?v=2.0.0-rc.16";
-import { IndexedDbRepository, IndexedDbUnavailableError } from "./db/indexeddb.js?v=2.0.0-rc.16";
-import { migrateV10ToIndexedDb } from "./db/migrate-v10.js?v=2.0.0-rc.16";
-import { createRequisition, normalizeRequisition } from "./requisitions.js?v=2.0.0-rc.16";
-import { canSeeRequisitionLocally, hasRole } from "./auth/permissions.js?v=2.0.0-rc.16";
+import { DEFAULT_CATALOG, normalizeCatalog, normalizeText } from "./catalog.js?v=2.0.0-rc.17";
+import { PUBLIC_APP_CONFIG } from "./config.js?v=2.0.0-rc.17";
+import { IndexedDbRepository, IndexedDbUnavailableError } from "./db/indexeddb.js?v=2.0.0-rc.17";
+import { migrateV10ToIndexedDb } from "./db/migrate-v10.js?v=2.0.0-rc.17";
+import { createRequisition, normalizeRequisition } from "./requisitions.js?v=2.0.0-rc.17";
+import { canSeeRequisitionLocally, hasRole } from "./auth/permissions.js?v=2.0.0-rc.17";
 
 export const STORAGE_KEYS = Object.freeze({
   requisitions: "requisiciones-voz:requisitions:v1",

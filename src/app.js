@@ -4,8 +4,8 @@ import {
   normalizeCatalogProduct,
   parseList,
   unitOptions
-} from "./catalog.js?v=2.0.0-rc.16";
-import { downloadExcel, downloadPdf, shareRequisition } from "./exporters.js?v=2.0.0-rc.16";
+} from "./catalog.js?v=2.0.0-rc.17";
+import { downloadExcel, downloadPdf, shareRequisition } from "./exporters.js?v=2.0.0-rc.17";
 import {
   STATUS,
   addChange,
@@ -23,7 +23,7 @@ import {
   normalizeItem,
   validateRequisition,
   validateRequisitionItem
-} from "./requisitions.js?v=2.0.0-rc.16";
+} from "./requisitions.js?v=2.0.0-rc.17";
 import {
   clearCurrentRequisition,
   getStorageDiagnostics,
@@ -40,14 +40,14 @@ import {
   saveSettings,
   saveSyncQueue,
   upsertRequisition
-} from "./storage.js?v=2.0.0-rc.16";
+} from "./storage.js?v=2.0.0-rc.17";
 import {
   claimLegacyLocalData,
   initializeStorage,
   loadCachedAuthContext,
   saveCachedAuthContext,
   setStorageContext
-} from "./storage.js?v=2.0.0-rc.16";
+} from "./storage.js?v=2.0.0-rc.17";
 import {
   classifySupabaseError,
   fetchProductAliases,
@@ -61,27 +61,27 @@ import {
   syncAllToSupabase,
   testSupabase,
   validatePublishableKey
-} from "./supabase.js?v=2.0.0-rc.16";
-import { getSupabaseClient } from "./auth/client.js?v=2.0.0-rc.16";
-import { loadUserContextWithRetry, selectActiveContext } from "./auth/context.js?v=2.0.0-rc.16";
-import { PERMISSIONS, hasPermission, hasRole } from "./auth/permissions.js?v=2.0.0-rc.16";
+} from "./supabase.js?v=2.0.0-rc.17";
+import { getSupabaseClient } from "./auth/client.js?v=2.0.0-rc.17";
+import { loadUserContextWithRetry, selectActiveContext } from "./auth/context.js?v=2.0.0-rc.17";
+import { PERMISSIONS, hasPermission, hasRole } from "./auth/permissions.js?v=2.0.0-rc.17";
 import {
   onAuthStateChange,
   restoreSession,
   signInWithPassword,
   signOut
-} from "./auth/session.js?v=2.0.0-rc.16";
-import { enrichCatalogWithAliases, processVoiceRequest } from "./voice-engine.js?v=2.0.0-rc.16";
-import { buildOperationalReport } from "./reports.js?v=2.0.0-rc.16";
-import { createEmailDistributionController } from "./email/ui.js?v=2.0.0-rc.16";
+} from "./auth/session.js?v=2.0.0-rc.17";
+import { enrichCatalogWithAliases, processVoiceRequest } from "./voice-engine.js?v=2.0.0-rc.17";
+import { buildOperationalReport } from "./reports.js?v=2.0.0-rc.17";
+import { createEmailDistributionController } from "./email/ui.js?v=2.0.0-rc.17";
 import {
   FULFILLMENT_STATUS,
   deriveRequisitionFulfillmentStatus,
   resolveRequiredAt,
   transitionRequisition,
   updateItemFulfillment
-} from "./workflow.js?v=2.0.0-rc.16";
-import { APP_VERSION } from "./version.js?v=2.0.0-rc.16";
+} from "./workflow.js?v=2.0.0-rc.17";
+import { APP_VERSION } from "./version.js?v=2.0.0-rc.17";
 
 let state = null;
 let appSession = null;
@@ -101,6 +101,9 @@ let isListening = false;
 let replaceIndex = null;
 let speechSessionBaseText = "";
 let speechSessionFinalText = "";
+let applePartialText = "";
+let appleInitialText = "";
+let recognitionFinishTimer = null;
 let dictationSessionActive = false;
 let dictationDeadline = 0;
 let dictationStopTimer = null;
@@ -154,6 +157,7 @@ const els = {
   voiceSecondary: document.querySelector("#voiceSecondary"),
   transcriptInput: document.querySelector("#transcriptInput"),
   speechStatus: document.querySelector("#speechStatus"),
+  keyboardDictationButton: document.querySelector("#keyboardDictationButton"),
   processTranscriptButton: document.querySelector("#processTranscriptButton"),
   lastTranscript: document.querySelector("#lastTranscript"),
   autosaveState: document.querySelector("#autosaveState"),
@@ -481,6 +485,13 @@ function bindEvents() {
     els.voiceButton.addEventListener("keydown", handleVoiceKeyboard);
   }
   els.processTranscriptButton.addEventListener("click", processTranscript);
+  els.keyboardDictationButton.addEventListener("click", () => {
+    if (dictationSessionActive || isListening || recognitionStarting || dictationEndingNormally) {
+      cancelDictationSession();
+    }
+    els.transcriptInput.focus();
+    els.speechStatus.textContent = "Toque el micrófono del teclado. Revise el texto y pulse Agregar texto.";
+  });
   els.retryLocalSaveButton.addEventListener("click", autoSaveOrder);
   els.addRowButton.addEventListener("click", addManualRow);
   els.undoButton.addEventListener("click", undoLast);
@@ -1946,6 +1957,7 @@ async function resolvePendingRequisitionSync(requisitionId) {
 }
 
 function setupSpeechRecognition() {
+  els.keyboardDictationButton.hidden = !isAppleTouchDevice;
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   try {
     if (SpeechRecognition) recognition = new SpeechRecognition();
@@ -1962,7 +1974,7 @@ function setupSpeechRecognition() {
   stopSpeechUi();
   recognition.lang = isAppleTouchDevice ? "es-MX" : "es-CR";
   recognition.continuous = !isAppleTouchDevice;
-  recognition.interimResults = !isAppleTouchDevice;
+  recognition.interimResults = true;
   recognition.maxAlternatives = 1;
   recognition.onstart = () => {
     window.clearTimeout(recognitionStartTimer);
@@ -1982,6 +1994,10 @@ function setupSpeechRecognition() {
     const error = event.error || "desconocido";
     if (error === "no-speech" && dictationSessionActive && !isAppleTouchDevice) {
       els.speechStatus.textContent = "Sigo escuchando... continúe con el pedido.";
+      return;
+    }
+    if (isAppleTouchDevice && applePartialText && (error === "no-speech" || error === "aborted")) {
+      finishDictationSession();
       return;
     }
     if (error === "aborted" && !dictationSessionActive) return;
@@ -2007,17 +2023,20 @@ function setupSpeechRecognition() {
     let finalText = "";
     let interimText = "";
     for (let index = event.resultIndex; index < event.results.length; index += 1) {
-      const transcript = event.results[index][0].transcript;
+      const transcript = event.results[index]?.[0]?.transcript;
+      if (typeof transcript !== "string") continue;
       if (event.results[index].isFinal) finalText = [finalText, transcript].filter(Boolean).join(" ");
       else interimText = [interimText, transcript].filter(Boolean).join(" ");
     }
     if (finalText) {
+      applePartialText = "";
       const newSegment = appendFinalSpeechSegment(finalText);
       els.speechStatus.textContent = newSegment ? "Procesando pedido..." : "Texto ya capturado.";
       if (newSegment) processTranscript(newSegment);
       return;
     }
     const preview = normalizeSpeechSegment(interimText);
+    if (isAppleTouchDevice && preview) applePartialText = preview;
     els.speechStatus.textContent = preview ? `Escuchando: ${preview.slice(0, 80)}` : "Escuchando...";
   };
 }
@@ -2089,6 +2108,8 @@ function toggleSpeech() {
   speechSessionBaseText = "";
   speechSessionFinalText = "";
   els.transcriptInput.value = replaceIndex === null ? els.transcriptInput.value : "";
+  appleInitialText = els.transcriptInput.value;
+  applePartialText = "";
   clearDictationTimers();
   dictationStopTimer = window.setTimeout(stopDictationSession, 45000);
   startRecognitionChunk();
@@ -2133,6 +2154,12 @@ function stopDictationSession() {
   }
   if (isListening) {
     try {
+      if (isAppleTouchDevice) {
+        recognitionFinishTimer = window.setTimeout(() => {
+          finishDictationSession();
+          try { recognition.abort(); } catch { /* Already stopped. */ }
+        }, 2500);
+      }
       recognition.stop();
     } catch {
       finishDictationSession();
@@ -2148,6 +2175,7 @@ function cancelDictationSession() {
   const recognizerActive = isListening || recognitionStarting;
   clearDictationTimers();
   speechSessionFinalText = "";
+  applePartialText = "";
   if (recognizerActive) {
     try {
       recognition.abort();
@@ -2167,6 +2195,16 @@ function finishDictationSession() {
   clearDictationTimers();
   stopSpeechUi();
   if (!shouldSummarize) return;
+  if (isAppleTouchDevice && !speechSessionFinalText) {
+    if (applePartialText && els.transcriptInput.value === appleInitialText) {
+      els.transcriptInput.value = [appleInitialText, applePartialText].filter(Boolean).join("\n");
+      els.speechStatus.textContent = "Safari dejó una transcripción parcial. Revísela y toque Agregar texto.";
+    } else {
+      els.speechStatus.textContent = "Safari no devolvió texto. Pruebe Dictar con el teclado.";
+    }
+    applePartialText = "";
+    return;
+  }
   const added = Math.max(0, state.current.items.length - dictationStartingItemCount);
   els.speechStatus.textContent = added
     ? `Dictado finalizado: ${added} ${added === 1 ? "producto agregado" : "productos agregados"}.`
@@ -2177,6 +2215,8 @@ function clearDictationTimers() {
   window.clearTimeout(recognitionStartTimer);
   recognitionStartTimer = null;
   recognitionStarting = false;
+  window.clearTimeout(recognitionFinishTimer);
+  recognitionFinishTimer = null;
   window.clearTimeout(dictationStopTimer);
   window.clearTimeout(recognitionRestartTimer);
   dictationStopTimer = null;
@@ -2238,6 +2278,7 @@ function renderSummary() {
   els.voiceButton.disabled = !editable || !recognition;
   els.transcriptInput.disabled = !editable;
   els.processTranscriptButton.disabled = !editable;
+  els.keyboardDictationButton.disabled = !editable;
   els.addRowButton.disabled = !editable;
   els.undoButton.disabled = !editable;
 }
