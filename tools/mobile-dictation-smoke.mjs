@@ -14,7 +14,7 @@ try {
     window.webkitSpeechRecognition = class {
       constructor() { window.fakeSpeech = this; this.starts = 0; this.aborts = 0; }
       start() { this.starts++; if (!this.suppressStart) this.onstart(); }
-      stop() { this.onend(); }
+      stop() { if (!this.suppressEnd) this.onend(); }
       abort() { this.aborts++; this.onend(); }
       finish(text) {
         const result = [{ transcript: text }];
@@ -45,6 +45,34 @@ try {
   assert.equal(await page.evaluate(() => fakeSpeech.aborts), 1);
   assert.match(await page.locator("#speechStatus").textContent(), /cancelado/);
 
+  await page.evaluate(() => { fakeSpeech.suppressStart = false; });
+  await page.locator("#voiceButton").tap();
+  await page.evaluate(() => fakeSpeech.onend());
+  assert.match(await page.locator("#speechStatus").textContent(), /Safari no devolvió texto/);
+  await page.locator("#keyboardDictationButton").tap();
+  assert.equal(await page.locator("#transcriptInput").evaluate(input => input === document.activeElement), true);
+  await page.locator("#transcriptInput").fill("2 kilos de tomate");
+  await page.locator("#processTranscriptButton").tap();
+  assert.equal(await page.locator("#itemsList .item-card").count(), 2);
+
+  await page.locator("#voiceButton").tap();
+  await page.evaluate(() => {
+    const partial = [{ transcript: "3 kilos de cebolla" }];
+    partial.isFinal = false;
+    fakeSpeech.onresult({ resultIndex: 0, results: [partial] });
+    fakeSpeech.onend();
+  });
+  assert.equal(await page.locator("#itemsList .item-card").count(), 2);
+  assert.equal(await page.locator("#transcriptInput").inputValue(), "3 kilos de cebolla");
+  await page.locator("#processTranscriptButton").tap();
+  assert.equal(await page.locator("#itemsList .item-card").count(), 3);
+
+  await page.evaluate(() => { fakeSpeech.suppressEnd = true; });
+  await page.locator("#voiceButton").tap();
+  await page.locator("#voiceButton").tap();
+  await page.getByText("Safari no devolvió texto. Pruebe Dictar con el teclado.", { exact: true }).waitFor({ timeout: 5500 });
+  assert.equal(await page.locator("#voiceButton").getAttribute("aria-pressed"), "false");
+
   const unsupported = await browser.newContext({ ...devices["iPhone 13"], serviceWorkers: "block" });
   await unsupported.addInitScript(() => { window.SpeechRecognition = undefined; window.webkitSpeechRecognition = undefined; });
   const fallback = await unsupported.newPage();
@@ -53,7 +81,7 @@ try {
   assert.equal(await fallback.locator("#voiceButton").isEnabled(), false);
   assert.match(await fallback.locator("#speechStatus").textContent(), /micrófono del teclado/);
   assert.equal(await fallback.locator("#transcriptInput").isEnabled(), true);
-  console.log("Dictado móvil: toque, resultado único, permiso denegado, cancelación y respaldo verificados.");
+  console.log("Dictado móvil: resultado final, permiso denegado, cancelación, resultado parcial, sin respuesta y teclado verificados.");
 } finally {
   await browser.close();
 }
