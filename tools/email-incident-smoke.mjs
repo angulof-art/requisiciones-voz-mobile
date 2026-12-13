@@ -3,6 +3,7 @@ import { indexedDB } from "fake-indexeddb";
 import { resetSupabaseClientForTests } from "../src/auth/client.js";
 import { IndexedDbRepository } from "../src/db/indexeddb.js";
 import {
+  canRetryRejectedEmail,
   emailErrorMessage,
   normalizeEmailFunctionError,
   sendRequisitionEmail,
@@ -120,10 +121,11 @@ assert.deepEqual(getEmailButtonState({
   title: ""
 });
 
+let emailFunctionResult = { status: "sent", recipientCount: 2 };
 globalThis.supabase = {
   createClient: () => ({
     functions: {
-      invoke: async () => ({ data: { status: "sent", recipientCount: 2 }, error: null })
+      invoke: async () => ({ data: emailFunctionResult, error: null })
     }
   })
 };
@@ -132,6 +134,21 @@ assert.deepEqual(await sendRequisitionEmail({ requisitionId: "req-test" }), {
   status: "sent",
   recipientCount: 2
 });
+
+for (const [data, expectedCode] of [
+  [{ status: "failed", errorCode: "sender_domain_unverified", duplicate: true }, "sender_domain_unverified"],
+  [{ status: "failed", errorCode: "provider_transport_uncertain", duplicate: true }, "provider_transport_uncertain"],
+  [{ status: "failed", duplicate: true }, "email_attempt_failed"],
+  [{ status: "sending", duplicate: true }, "email_send_unconfirmed"]
+]) {
+  emailFunctionResult = data;
+  await assert.rejects(() => sendRequisitionEmail({ requisitionId: "req-test" }),
+    (error) => error.code === expectedCode && error.isSafeForUser);
+}
+assert.equal(canRetryRejectedEmail("sender_domain_unverified"), true);
+assert.equal(canRetryRejectedEmail("provider_403"), true);
+assert.equal(canRetryRejectedEmail("provider_transport_uncertain"), false);
+assert.equal(canRetryRejectedEmail("audit_update_failed"), false);
 
 const local = requisition({
   requisitionNumber: "TEMP-123",

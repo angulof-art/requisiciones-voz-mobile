@@ -8,10 +8,10 @@
     <meta name="theme-color" content="#0f766e" />
     <meta name="description" content="Aplicación móvil para pedidos y requisiciones por voz." />
     <title>Pedidos por Voz</title>
-    <link rel="manifest" href="./manifest.webmanifest?v=2.0.0-rc.17" />
-    <link rel="icon" href="./icon.svg?v=2.0.0-rc.17" />
-    <link rel="stylesheet" href="./styles.css?v=2.0.0-rc.17" />
-    <link rel="stylesheet" href="./styles-pro.css?v=2.0.0-rc.17" />
+    <link rel="manifest" href="./manifest.webmanifest?v=2.0.0-rc.18" />
+    <link rel="icon" href="./icon.svg?v=2.0.0-rc.18" />
+    <link rel="stylesheet" href="./styles.css?v=2.0.0-rc.18" />
+    <link rel="stylesheet" href="./styles-pro.css?v=2.0.0-rc.18" />
   </head>
   <body>
     <main class="auth-shell" id="authGate" hidden>
@@ -325,7 +325,7 @@
               </select>
             </label>
             <div class="app-meta">
-              <span>Pedidos por Voz <strong id="appVersion">2.0.0-rc.17</strong></span>
+              <span>Pedidos por Voz <strong id="appVersion">2.0.0-rc.18</strong></span>
               <button class="secondary" id="installAppButton" type="button" hidden>Instalar aplicación</button>
             </div>
             <div class="storage-status">
@@ -364,8 +364,13 @@
               <button class="secondary" id="uploadSupabaseButton" type="button">Subir local</button>
               <button class="secondary" id="downloadSupabaseButton" type="button">Descargar nube</button>
             </div>
-            <p class="cloud-detail" id="supabaseMessage">Comprobando conexión.</p>
-            <pre class="technical" id="supabaseTechnical" hidden></pre>
+            <p class="cloud-detail" id="supabaseMessage" role="status">Comprobando conexión.</p>
+            <button class="secondary" id="compareSyncConflictButton" type="button" aria-controls="syncConflictComparison" hidden>Comparar versiones</button>
+            <div id="syncConflictComparison" class="sync-conflict-comparison" aria-live="polite" hidden></div>
+            <details id="supabaseDiagnostics" hidden>
+              <summary>Detalles técnicos</summary>
+              <pre class="technical" id="supabaseTechnical"></pre>
+            </details>
           </div>
         </section>
 
@@ -512,7 +517,7 @@
       <div class="toast" id="toast" role="status" aria-live="polite"></div>
     </div>
 
-    <script src="./vendor/supabase.js?v=2.0.0-rc.17"></script>
-    <script type="module" src="./src/app.js?v=2.0.0-rc.17"></script>
+    <script src="./vendor/supabase.js?v=2.0.0-rc.18"></script>
+    <script type="module" src="./src/app.js?v=2.0.0-rc.18"></script>
   </body>
 </html>

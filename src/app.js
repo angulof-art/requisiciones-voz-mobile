@@ -4,8 +4,8 @@ import {
   normalizeCatalogProduct,
   parseList,
   unitOptions
-} from "./catalog.js?v=2.0.0-rc.17";
-import { downloadExcel, downloadPdf, shareRequisition } from "./exporters.js?v=2.0.0-rc.17";
+} from "./catalog.js?v=2.0.0-rc.18";
+import { downloadExcel, downloadPdf, shareRequisition } from "./exporters.js?v=2.0.0-rc.18";
 import {
   STATUS,
   addChange,
@@ -23,7 +23,7 @@ import {
   normalizeItem,
   validateRequisition,
   validateRequisitionItem
-} from "./requisitions.js?v=2.0.0-rc.17";
+} from "./requisitions.js?v=2.0.0-rc.18";
 import {
   clearCurrentRequisition,
   getStorageDiagnostics,
@@ -40,14 +40,14 @@ import {
   saveSettings,
   saveSyncQueue,
   upsertRequisition
-} from "./storage.js?v=2.0.0-rc.17";
+} from "./storage.js?v=2.0.0-rc.18";
 import {
   claimLegacyLocalData,
   initializeStorage,
   loadCachedAuthContext,
   saveCachedAuthContext,
   setStorageContext
-} from "./storage.js?v=2.0.0-rc.17";
+} from "./storage.js?v=2.0.0-rc.18";
 import {
   classifySupabaseError,
   fetchProductAliases,
@@ -61,27 +61,27 @@ import {
   syncAllToSupabase,
   testSupabase,
   validatePublishableKey
-} from "./supabase.js?v=2.0.0-rc.17";
-import { getSupabaseClient } from "./auth/client.js?v=2.0.0-rc.17";
-import { loadUserContextWithRetry, selectActiveContext } from "./auth/context.js?v=2.0.0-rc.17";
-import { PERMISSIONS, hasPermission, hasRole } from "./auth/permissions.js?v=2.0.0-rc.17";
+} from "./supabase.js?v=2.0.0-rc.18";
+import { getSupabaseClient } from "./auth/client.js?v=2.0.0-rc.18";
+import { loadUserContextWithRetry, selectActiveContext } from "./auth/context.js?v=2.0.0-rc.18";
+import { PERMISSIONS, hasPermission, hasRole } from "./auth/permissions.js?v=2.0.0-rc.18";
 import {
   onAuthStateChange,
   restoreSession,
   signInWithPassword,
   signOut
-} from "./auth/session.js?v=2.0.0-rc.17";
-import { enrichCatalogWithAliases, processVoiceRequest } from "./voice-engine.js?v=2.0.0-rc.17";
-import { buildOperationalReport } from "./reports.js?v=2.0.0-rc.17";
-import { createEmailDistributionController } from "./email/ui.js?v=2.0.0-rc.17";
+} from "./auth/session.js?v=2.0.0-rc.18";
+import { enrichCatalogWithAliases, processVoiceRequest } from "./voice-engine.js?v=2.0.0-rc.18";
+import { buildOperationalReport } from "./reports.js?v=2.0.0-rc.18";
+import { createEmailDistributionController } from "./email/ui.js?v=2.0.0-rc.18";
 import {
   FULFILLMENT_STATUS,
   deriveRequisitionFulfillmentStatus,
   resolveRequiredAt,
   transitionRequisition,
   updateItemFulfillment
-} from "./workflow.js?v=2.0.0-rc.17";
-import { APP_VERSION } from "./version.js?v=2.0.0-rc.17";
+} from "./workflow.js?v=2.0.0-rc.18";
+import { APP_VERSION } from "./version.js?v=2.0.0-rc.18";
 
 let state = null;
 let appSession = null;
@@ -239,6 +239,9 @@ const els = {
   downloadSupabaseButton: document.querySelector("#downloadSupabaseButton"),
   supabaseMessage: document.querySelector("#supabaseMessage"),
   supabaseTechnical: document.querySelector("#supabaseTechnical"),
+  supabaseDiagnostics: document.querySelector("#supabaseDiagnostics"),
+  compareSyncConflictButton: document.querySelector("#compareSyncConflictButton"),
+  syncConflictComparison: document.querySelector("#syncConflictComparison"),
   networkState: document.querySelector("#networkState"),
   localCount: document.querySelector("#localCount"),
   pendingCount: document.querySelector("#pendingCount"),
@@ -547,6 +550,7 @@ function bindEvents() {
   els.saveSupabaseButton.addEventListener("click", saveSupabaseSettingsFromForm);
   els.testSupabaseButton.addEventListener("click", testSupabaseConnection);
   els.syncNowButton.addEventListener("click", syncNow);
+  els.compareSyncConflictButton.addEventListener("click", compareSyncConflict);
   els.uploadSupabaseButton.addEventListener("click", uploadLocalToSupabase);
   els.downloadSupabaseButton.addEventListener("click", downloadCloudToLocal);
   els.updateAppButton.addEventListener("click", applyAppUpdate);
@@ -1886,8 +1890,52 @@ function handleSupabaseError(error, silent = false) {
   supabaseConnectionState = "error";
   const classified = classifySupabaseError(error);
   renderSupabaseMessage(`${classified.label}: ${classified.message}`, classified.technical);
+  if (error.code === "sync_conflict" && error.requisitionId) {
+    const local = state.requisitions.find((entry) => entry.id === error.requisitionId);
+    if (local) {
+      els.compareSyncConflictButton.dataset.requisitionId = local.id;
+      els.compareSyncConflictButton.textContent = `Comparar versiones de ${local.requisitionNumber}`;
+      els.compareSyncConflictButton.hidden = false;
+    }
+  }
   if (!silent) toast(classified.message);
   renderConnection();
+}
+
+async function compareSyncConflict() {
+  const button = els.compareSyncConflictButton;
+  const panel = els.syncConflictComparison;
+  const requisitionId = button.dataset.requisitionId;
+  const local = state.requisitions.find((entry) => entry.id === requisitionId);
+  const context = userContext;
+  if (!local) return;
+
+  panel.hidden = false;
+  panel.textContent = "Consultando la versión en la nube…";
+  button.disabled = true;
+  try {
+    const remote = await fetchRequisitionFromSupabase(state.settings.supabase, requisitionId);
+    if (context !== userContext || button.dataset.requisitionId !== requisitionId) return;
+    panel.innerHTML = [
+      ["Guardada en este dispositivo", local],
+      ["Guardada en Supabase", remote]
+    ].map(([label, requisition]) => `
+      <section>
+        <h3>${label}</h3>
+        <p>${escapeHtml(STATUS[requisition.status] || requisition.status)} · Revisión ${Number(requisition.revisionNumber) || 1}</p>
+        ${requisition.items.length ? `<ul>${requisition.items.map((item) => `
+          <li>${escapeHtml(item.productName)} · ${escapeHtml(item.quantity ?? "—")} ${escapeHtml(item.unit)}
+          ${item.notes ? `<small>${escapeHtml(item.notes)}</small>` : ""}</li>`
+        ).join("")}</ul>` : "<p>Sin productos</p>"}
+      </section>`
+    ).join("");
+  } catch (error) {
+    if (context !== userContext || button.dataset.requisitionId !== requisitionId) return;
+    panel.textContent = "No se pudo consultar la versión en la nube. Revise su conexión y vuelva a intentarlo.";
+    console.warn("No se pudo comparar el pedido en conflicto.", error);
+  } finally {
+    button.disabled = false;
+  }
 }
 
 function setCloudBusy(busy) {
@@ -2680,8 +2728,12 @@ function renderRecentNames() {
 
 function renderSupabaseMessage(message, technical = "") {
   els.supabaseMessage.textContent = message;
-  els.supabaseTechnical.hidden = !technical;
+  els.supabaseDiagnostics.hidden = !technical;
   els.supabaseTechnical.textContent = technical || "";
+  els.compareSyncConflictButton.hidden = true;
+  delete els.compareSyncConflictButton.dataset.requisitionId;
+  els.syncConflictComparison.hidden = true;
+  els.syncConflictComparison.textContent = "";
 }
 
 function populateUnitSelects() {

@@ -28,6 +28,7 @@ const authenticatedHandler = withSupabase({ auth: "user" }, async (request, cont
     return json({
       id: result.id,
       status: result.status,
+      errorCode: result.error_code || null,
       recipientCount: result.recipientCount,
       providerAccepted: result.status === "sent",
       duplicate: Boolean(result.duplicate)

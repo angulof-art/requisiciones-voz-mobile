@@ -6,7 +6,7 @@ import {
   normalizeUnit,
   notesFromRawProduct,
   productAllowsUnit
-} from "./catalog.js?v=2.0.0-rc.17";
+} from "./catalog.js?v=2.0.0-rc.18";
 
 const FILLER_WORDS = new Set([
   "necesito",

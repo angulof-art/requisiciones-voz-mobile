@@ -1,5 +1,5 @@
-import { normalizeRequisition } from "./requisitions.js?v=2.0.0-rc.17";
-import { canTransition } from "./workflow.js?v=2.0.0-rc.17";
+import { normalizeRequisition } from "./requisitions.js?v=2.0.0-rc.18";
+import { canTransition } from "./workflow.js?v=2.0.0-rc.18";
 
 const REST_PATH = "/rest/v1";
 const TABLES = ["products", "requisitions", "requisition_items", "requisition_changes"];
@@ -145,16 +145,7 @@ export async function syncRequisitionToSupabase(settings, requisition, catalog, 
     return { rename, reconciliation };
   }
   requisition.syncStatus = "pending";
-  await supabaseRequest(settings, "requisition_items", {
-    method: "DELETE",
-    query: `requisition_id=eq.${encodeURIComponent(requisition.id)}`,
-    prefer: "return=minimal"
-  });
-  await upsertRows(
-    settings,
-    "requisition_items",
-    requisition.items.map((item, index) => itemToRow(item, requisition.id, index))
-  );
+  await syncRequisitionItems(settings, requisition);
   if (requisition.changes?.length) {
     await insertAuditRows(
       settings,
@@ -167,6 +158,34 @@ export async function syncRequisitionToSupabase(settings, requisition, catalog, 
   }
   requisition.syncStatus = "synced";
   return { rename, reconciliation };
+}
+
+async function syncRequisitionItems(settings, requisition) {
+  const scope = `requisition_id=eq.${encodeURIComponent(requisition.id)}`;
+  const rows = requisition.items.map((item, index) => itemToRow(item, requisition.id, index));
+  const itemsToKeep = new Set(rows.map((row) => row.id));
+  const pageSize = 100;
+  const obsoleteIds = [];
+  for (let offset = 0; ; offset += pageSize) {
+    const previousItems = await supabaseRequest(settings, "requisition_items", {
+      query: `select=id&${scope}&order=id.asc&limit=${pageSize}&offset=${offset}`
+    }) || [];
+    for (const { id } of previousItems) {
+      if (!itemsToKeep.has(id)) obsoleteIds.push(id);
+    }
+    if (previousItems.length < pageSize) break;
+  }
+
+  await upsertRows(settings, "requisition_items", rows);
+  for (let offset = 0; offset < obsoleteIds.length; offset += pageSize) {
+    const ids = obsoleteIds.slice(offset, offset + pageSize)
+      .map((id) => '"' + String(id).replaceAll("\\", "\\\\").replaceAll('"', '\\"') + '"');
+    await supabaseRequest(settings, "requisition_items", {
+      method: "DELETE",
+      query: `${scope}&id=in.${encodeURIComponent(`(${ids.join(",")})`)}`,
+      prefer: "return=minimal"
+    });
+  }
 }
 
 export async function syncAllToSupabase(settings, requisitions, catalog, options = {}) {
@@ -562,6 +581,7 @@ function isSupersededWorkflowChange(change, reconciliation) {
 function createSyncConflictError(requisition) {
   const error = new Error(`El pedido ${requisition.requisitionNumber} cambió en otro dispositivo.`);
   error.code = "sync_conflict";
+  error.requisitionId = requisition.id;
   error.technical = `revision_conflict:${requisition.id}:expected:${requisition.lastSyncedRevision}`;
   return error;
 }
@@ -738,7 +758,7 @@ export function classifySupabaseError(error) {
   if (error.code === "sync_conflict" || technical.includes("revision_conflict")) {
     return {
       label: "Conflicto de cambios",
-      message: "Este pedido cambió en otro dispositivo. Descargue la versión de la nube y revise antes de continuar.",
+      message: "La versión en la nube cambió. Los cambios locales siguen guardados. Compare ambas versiones antes de continuar.",
       technical: error.technical || error.message || ""
     };
   }
@@ -759,7 +779,7 @@ export function classifySupabaseError(error) {
   if (error.status === 403 || technical.includes("permission denied") || technical.includes("42501")) {
     return {
       label: "Error de permisos",
-      message: "Revisa RLS, Auth y la migración SQL.",
+      message: "Su cuenta no tiene permiso para sincronizar estos datos. Contacte al administrador.",
       technical: error.technical || error.message || ""
     };
   }

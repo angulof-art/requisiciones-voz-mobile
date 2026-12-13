@@ -71,10 +71,14 @@ self.addEventListener("fetch", (event) => {
         }
         return response;
       })
-      .catch(() =>
-        caches
-          .match(event.request)
-          .then((cached) => cached || caches.match(`./index.html?${APP_ASSET_QUERY}`))
-      )
+      .catch(async () => {
+        const cache = await caches.open(CACHE_NAME);
+        const cached = await cache.match(event.request);
+        if (cached) return cached;
+        if (event.request.mode === "navigate") {
+          return (await cache.match(`./index.html?${APP_ASSET_QUERY}`)) || Response.error();
+        }
+        return Response.error();
+      })
   );
 });

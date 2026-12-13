@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { runInNewContext } from "node:vm";
 
 const root = process.cwd();
 const required = [
@@ -107,6 +108,30 @@ assert.ok(sw.includes('searchParams.get("v")'));
 assert.ok(sw.includes("SKIP_WAITING"));
 const installBlock = sw.match(/self\.addEventListener\("install"[\s\S]+?\n}\);/)?.[0] || "";
 assert.equal(installBlock.includes("skipWaiting"), false);
+const workerHandlers = new Map();
+const cachedPage = new Response("<html>Pedidos por Voz</html>");
+runInNewContext(sw, {
+  self: {
+    location: new URL(`https://app.example.test/service-worker.js?v=${packageJson.version}`),
+    addEventListener: (type, handle) => workerHandlers.set(type, handle)
+  },
+  URL,
+  Response,
+  fetch: async () => { throw new TypeError("Offline"); },
+  caches: {
+    open: async () => ({ match: async (request) => request === `./index.html?v=${packageJson.version}` ? cachedPage : undefined })
+  }
+});
+async function offlineResponse(path, mode) {
+  let response;
+  workerHandlers.get("fetch")({
+    request: { url: `https://app.example.test/${path}`, method: "GET", mode },
+    respondWith: (result) => { response = result; }
+  });
+  return response;
+}
+assert.equal(await offlineResponse("?source=installed", "navigate"), cachedPage);
+assert.equal((await offlineResponse("src/missing.js", "cors")).type, "error");
 assert.ok(app.includes(`from "./version.js?v=${packageJson.version}"`));
 assert.ok(app.includes("beforeinstallprompt"));
 assert.ok(app.includes("registration.waiting"));

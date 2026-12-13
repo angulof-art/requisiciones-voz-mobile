@@ -1,3 +1,10 @@
+const reportDateFormatter = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "America/Costa_Rica",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit"
+});
+
 export function buildOperationalReport(requisitions = [], filters = {}, directory = {}) {
   const rows = requisitions.filter((requisition) => matchesFilters(requisition, filters));
   const today = dateKey(new Date());
@@ -84,10 +91,6 @@ function average(values) {
 }
 
 function dateKey(value) {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "America/Costa_Rica",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit"
-  }).format(new Date(value));
+  const timestamp = new Date(value).getTime();
+  return Number.isFinite(timestamp) ? reportDateFormatter.format(timestamp) : "";
 }

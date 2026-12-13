@@ -93,7 +93,7 @@ export async function persistEmailAttempt({ admin, provider, authorized, input, 
     clientOperationId: input.clientOperationId
   });
 
-  const existing = await maybeOne(admin.from("requisition_email_sends").select("id,status")
+  const existing = await maybeOne(admin.from("requisition_email_sends").select("id,status,error_code")
     .eq("organization_id", authorized.requisition.organization_id).eq("idempotency_key", idempotencyKey).maybeSingle());
   if (existing) return { ...existing, recipientCount: authorized.recipients.length, duplicate: true };
 
@@ -137,13 +137,14 @@ export async function persistEmailAttempt({ admin, provider, authorized, input, 
       "audit_create_failed", "No se pudo crear la auditoria del envio.");
   } catch (error: any) {
     if (String(error?.code || error?.message).includes("23505")) {
-      const raced = await maybeOne(admin.from("requisition_email_sends").select("id,status")
+      const raced = await maybeOne(admin.from("requisition_email_sends").select("id,status,error_code")
         .eq("organization_id", authorized.requisition.organization_id).eq("idempotency_key", idempotencyKey).maybeSingle());
       if (raced) return { ...raced, recipientCount: authorized.recipients.length, duplicate: true };
     }
     throw error;
   }
 
+  let providerResult: { messageId: string };
   try {
     await many(admin.from("requisition_email_send_recipients")
       .insert(buildRecipientSnapshots(send.id, authorized.recipients)).select("id"),
@@ -155,16 +156,7 @@ export async function persistEmailAttempt({ admin, provider, authorized, input, 
       const promoted = buckets.cc.shift() || buckets.bcc.shift();
       if (promoted) buckets.to.push(promoted);
     }
-    const providerResult = await provider.sendEmail({ ...buckets, subject, html: rendered.html, idempotencyKey });
-    const sent = await one(admin.from("requisition_email_sends").update({
-      status: "sent",
-      provider_message_id: providerResult.messageId || null,
-      sent_at: new Date().toISOString(),
-      failed_at: null,
-      error_code: null,
-      error_message_safe: null
-    }).eq("id", send.id).select("id,status").single(), "audit_update_failed", "El correo fue aceptado, pero la auditoria necesita revision.");
-    return { ...sent, recipientCount: authorized.recipients.length };
+    providerResult = await provider.sendEmail({ ...buckets, subject, html: rendered.html, idempotencyKey });
   } catch (error: any) {
     await admin.from("requisition_email_sends").update({
       status: "failed",
@@ -174,6 +166,16 @@ export async function persistEmailAttempt({ admin, provider, authorized, input, 
     }).eq("id", send.id);
     throw error;
   }
+
+  const sent = await one(admin.from("requisition_email_sends").update({
+    status: "sent",
+    provider_message_id: providerResult.messageId || null,
+    sent_at: new Date().toISOString(),
+    failed_at: null,
+    error_code: null,
+    error_message_safe: null
+  }).eq("id", send.id).select("id,status").single(), "audit_update_failed", "El correo fue aceptado, pero la auditoria necesita revision.");
+  return { ...sent, recipientCount: authorized.recipients.length };
 }
 
 async function loadPermissions(client: any, organizationId: string, userId: string) {

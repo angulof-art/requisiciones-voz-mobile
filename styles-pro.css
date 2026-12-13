@@ -109,6 +109,21 @@ body {
 body.is-local .routing-panel, body.is-local .cloud-panel { display: none !important; }
 body.is-local #sendWarningLocal { display: block; }
 
+.sync-conflict-comparison {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: .75rem;
+}
+.sync-conflict-comparison[hidden] { display: none; }
+.sync-conflict-comparison section {
+  padding: .85rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.sync-conflict-comparison ul { padding-inline-start: 1.25rem; }
+.sync-conflict-comparison small { display: block; }
+
 .screen.active {
   gap: 1.07rem;
   padding-top: 1.18rem;

@@ -32,11 +32,14 @@ const requisition = {
   updatedAt: "2026-08-23T13:00:00Z"
 };
 
-await assert.rejects(
-  () => syncRequisitionToSupabase({ enabled: true, url: "https://example.supabase.co", publishableKey: "sb_publishable_qa", workspaceId: "main" }, requisition, []),
-  (error) => error.code === "sync_conflict" && /otro dispositivo/.test(error.message)
+const settings = { enabled: true, url: "https://example.supabase.co", publishableKey: "sb_publishable_qa", workspaceId: "main" };
+await assert.rejects(() => syncRequisitionToSupabase(settings, requisition, []),
+  (error) => error.code === "sync_conflict" && error.requisitionId === requisition.id
 );
 
+requisition.items = [{ id: "item-keep", productName: "Banano", quantity: 2, unit: "und" }];
+const itemRequests = [];
+let failItemWrite = true;
 globalThis.fetch = async (url, options = {}) => {
   if (options.method === "PATCH") {
     return new Response('[{"revision_number":4,"updated_at":"2026-08-23T13:01:00Z"}]', {
@@ -44,21 +47,30 @@ globalThis.fetch = async (url, options = {}) => {
       headers: { "Content-Type": "application/json" }
     });
   }
-  if (options.method === "DELETE" && String(url).includes("requisition_items")) {
-    return new Response('{"message":"temporary item failure"}', {
-      status: 500,
-      headers: { "Content-Type": "application/json" }
-    });
+  if (String(url).includes("/requisition_items?")) {
+    itemRequests.push(options.method);
+    if (options.method === "GET") return Response.json([{ id: "item-keep" }, { id: "item-old" }]);
+    if (options.method === "POST" && failItemWrite) return Response.json({ message: "temporary item failure" }, { status: 500 });
+    if (options.method === "DELETE") {
+      assert.equal(new URL(url).searchParams.get("id"), 'in.("item-old")');
+    }
+    return new Response(null, { status: 204 });
   }
   return new Response("[]", { status: 200, headers: { "Content-Type": "application/json" } });
 };
 
 await assert.rejects(
-  () => syncRequisitionToSupabase({ enabled: true, url: "https://example.supabase.co", publishableKey: "sb_publishable_qa", workspaceId: "main" }, requisition, []),
+  () => syncRequisitionToSupabase(settings, requisition, []),
   (error) => error.status === 500 && error.technical.includes("temporary item failure")
 );
 assert.equal(requisition.lastSyncedRevision, 4);
 assert.equal(requisition.syncStatus, "pending");
+assert.deepEqual(itemRequests, ["GET", "POST"]);
+failItemWrite = false;
+itemRequests.length = 0;
+await syncRequisitionToSupabase(settings, requisition, []);
+assert.deepEqual(itemRequests, ["GET", "POST", "DELETE"]);
+assert.equal(requisition.syncStatus, "synced");
 
 globalThis.fetch = originalFetch;
 console.log("Concurrency smoke OK");

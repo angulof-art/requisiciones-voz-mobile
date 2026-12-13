@@ -11,10 +11,11 @@ import {
   setRecipientSelected,
   splitItemsByDistribution,
   validateDistribution
-} from "./distribution.js?v=2.0.0-rc.17";
-import { buildEmailPreview, escapeHtml } from "./preview.js?v=2.0.0-rc.17";
-import { dedupeRequisitionItemsById } from "../requisitions.js?v=2.0.0-rc.17";
+} from "./distribution.js?v=2.0.0-rc.18";
+import { buildEmailPreview, escapeHtml } from "./preview.js?v=2.0.0-rc.18";
+import { dedupeRequisitionItemsById } from "../requisitions.js?v=2.0.0-rc.18";
 import {
+  canRetryRejectedEmail,
   emailErrorMessage,
   loadEmailConfiguration,
   loadEmailSendHistory,
@@ -25,12 +26,12 @@ import {
   saveGroupRecipients,
   sendRequisitionEmail,
   unsendableStatusMessage
-} from "./api.js?v=2.0.0-rc.17";
+} from "./api.js?v=2.0.0-rc.18";
 import {
   EMAIL_PERMISSIONS,
   canManageEmailDistribution,
   hasEmailPermission
-} from "./permissions.js?v=2.0.0-rc.17";
+} from "./permissions.js?v=2.0.0-rc.18";
 
 export function getEmailButtonState({ permitted, status = "draft", online = true, syncStatus = "pending" }) {
   const awaitingSubmission = ["draft", "review"].includes(status);
@@ -97,8 +98,10 @@ export function createEmailDistributionController(options) {
 
   function bindEvents() {
     elements.emailButton.addEventListener("click", handlePrimaryAction);
-    elements.closeButton.addEventListener("click", closeDialog);
-    elements.cancelButton.addEventListener("click", closeDialog);
+    const closeWhenIdle = () => { if (!model.sending) closeDialog(); };
+    elements.closeButton.addEventListener("click", closeWhenIdle);
+    elements.cancelButton.addEventListener("click", closeWhenIdle);
+    elements.dialog.addEventListener("cancel", (event) => { if (model.sending) event.preventDefault(); });
     elements.backButton.addEventListener("click", showComposeStep);
     elements.previewButton.addEventListener("click", showPreviewStep);
     elements.sendButton.addEventListener("click", sendAll);
@@ -165,6 +168,7 @@ export function createEmailDistributionController(options) {
   }
 
   async function open(requisition) {
+    if (model.sending) return;
     const context = options.getContext();
     if (!hasEmailPermission(context, EMAIL_PERMISSIONS.send) || !context?.organizationId) {
       return options.toast("No tiene permiso para enviar correos.");
@@ -414,14 +418,16 @@ export function createEmailDistributionController(options) {
 
   async function sendAll() {
     if (model.sending || !model.previews.length) return;
-    const duplicates = model.previews.filter(({ groupId }) => model.sends.some((send) =>
+    const duplicates = new Set(model.previews.filter(({ groupId, sendResult }) => !sendResult && model.sends.some((send) =>
       send.status === "sent"
       && Number(send.requisition_revision) === Number(model.requisition.revisionNumber)
       && (send.distribution_group_id || null) === groupId
-    ));
-    const forceResend = duplicates.length > 0;
-    if (forceResend && !window.confirm("Esta revision ya fue enviada a uno de los grupos. ¿Desea reenviar y guardar una nueva auditoria?")) return;
+    )));
+    if (duplicates.size && !window.confirm("Esta revisión ya se envió a uno de los grupos. ¿Desea reenviarla y guardar un nuevo registro?")) return;
     if (!acquireEmailSendLock(model)) return;
+    let activeEntry = null;
+    elements.validationList.classList.remove("visible");
+    elements.backButton.disabled = true;
     elements.sendButton.disabled = true;
     elements.sendButton.textContent = "Enviando correo…";
     try {
@@ -440,10 +446,11 @@ export function createEmailDistributionController(options) {
         showComposeStep();
         return showErrors([emailErrorMessage("revision_changed")]);
       }
-      const results = [];
       for (const entry of model.previews) {
+        if (entry.sendResult) continue;
+        activeEntry = entry;
         const configuredIds = new Set(entry.selection.recipients.map((recipient) => recipient.id));
-        results.push(await sendRequisitionEmail({
+        entry.sendResult = await sendRequisitionEmail({
           requisitionId: model.requisition.id,
           distributionGroupId: entry.groupId,
           recipientIds: entry.recipients.map((recipient) => recipient.id).filter((id) => id && configuredIds.has(id)),
@@ -456,15 +463,17 @@ export function createEmailDistributionController(options) {
           eventName: elements.eventName.value.trim(),
           clientOperationId: model.operationIds.get(entry.key),
           expectedRevision: model.requisition.revisionNumber,
-          forceResend
-        }));
+          forceResend: duplicates.has(entry)
+        });
       }
-      model.sends = await loadEmailSendHistory(model.requisition.id);
-      renderHistory();
-      const recipientCount = results.reduce((total, result) => total + Number(result?.recipientCount || 0), 0);
+      const recipientCount = model.previews.reduce((total, entry) => total + Number(entry.sendResult.recipientCount || 0), 0);
       options.toast(`El proveedor aceptó el correo para ${recipientCount} destinatario(s).`);
       closeDialog();
     } catch (error) {
+      if (activeEntry && canRetryRejectedEmail(error?.code)) {
+        model.operationIds.set(activeEntry.key, makeClientOperationId());
+      }
+      const sentCount = model.previews.filter((entry) => entry.sendResult).length;
       let message = friendlyError(error, "No se pudo enviar el correo.");
       if (["revision_changed", "requisition_not_sendable"].includes(error?.code)) {
         try {
@@ -479,9 +488,18 @@ export function createEmailDistributionController(options) {
         model.previews = [];
         showComposeStep();
       }
-      showErrors([message]);
+      showErrors(sentCount ? [`Correos confirmados: ${sentCount}.`, message] : [message]);
+      if (activeEntry) {
+        try {
+          model.sends = await loadEmailSendHistory(model.requisition.id);
+          renderHistory();
+        } catch (historyError) {
+          console.warn("No se pudo actualizar el historial de correo.", historyError);
+        }
+      }
     } finally {
       releaseEmailSendLock(model);
+      elements.backButton.disabled = false;
       elements.sendButton.disabled = false;
       elements.sendButton.textContent = model.previews.length > 1 ? "Enviar correos" : "Enviar correo";
     }

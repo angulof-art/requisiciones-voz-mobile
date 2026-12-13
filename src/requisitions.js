@@ -1,10 +1,10 @@
-import { productAllowsUnit } from "./catalog.js?v=2.0.0-rc.17";
+import { productAllowsUnit } from "./catalog.js?v=2.0.0-rc.18";
 import {
   WORKFLOW_STATUS,
   normalizeFulfillmentFields,
   normalizeWorkflowFields,
   transitionRequisition
-} from "./workflow.js?v=2.0.0-rc.17";
+} from "./workflow.js?v=2.0.0-rc.18";
 
 export const STATUS = WORKFLOW_STATUS;
 

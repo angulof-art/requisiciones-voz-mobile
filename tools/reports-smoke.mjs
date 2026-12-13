@@ -26,4 +26,7 @@ assert.equal(buildOperationalReport(requisitions, { status: "closed" }).rows.len
 assert.equal(buildOperationalReport(requisitions, { locationId: "location-a" }).rows.length, 1);
 assert.equal(buildOperationalReport(requisitions, { departmentId: "warehouse" }).rows.length, 1);
 assert.equal(buildOperationalReport(requisitions, { dateFrom: "2026-08-23", dateTo: "2026-08-23" }).rows.length, 1);
+const legacyReport = buildOperationalReport([{ ...requisitions[0], createdAt: "fecha inválida" }]);
+assert.equal(legacyReport.rows.length, 1);
+assert.equal(legacyReport.kpis.today, 0);
 console.log("Reports smoke OK");

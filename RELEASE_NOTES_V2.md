@@ -1,5 +1,12 @@
 # Pedidos por Voz V2
 
+## Candidata 2.0.0-rc.18
+
+- Los conflictos de sincronización muestran el estado, la revisión y los productos de la copia local y de Supabase.
+- La app guarda las líneas nuevas o modificadas antes de retirar las que se quitaron del pedido.
+- Si falla una distribución por correo, la app identifica los grupos confirmados y los conserva al reintentar desde la misma vista previa.
+- Los borradores se pueden volver a abrir sin conexión. El tablero conserva los pedidos antiguos con fechas inválidas y los excluye del indicador de pedidos de hoy.
+
 ## Una forma mas rapida de pedir
 
 Dicte varios productos en una sola frase o escribalos manualmente. La aplicacion
@@ -45,9 +52,3 @@ cerrado y la aplicacion no contiene claves privadas.
 La distribucion por grupos y la vista previa estan incluidas, pero el envio queda
 desactivado hasta configurar un dominio, remitente, secretos y destinatarios
 autorizados. Mientras tanto, PDF, Excel y Compartir siguen disponibles.
-
-## Version
-
-`2.0.0-rc.1` es una candidata de lanzamiento: el nucleo esta validado para uso
-operativo; solo falta la configuracion empresarial externa del correo para promover
-a `2.0.0`.

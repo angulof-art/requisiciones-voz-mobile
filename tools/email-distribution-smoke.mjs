@@ -146,7 +146,8 @@ const { ResendEmailProvider } = await import("../supabase/functions/send-requisi
 const {
   buildEmailIdempotencyKey,
   buildRecipientFingerprint,
-  buildRecipientSnapshots
+  buildRecipientSnapshots,
+  persistEmailAttempt
 } = await import("../supabase/functions/send-requisition-email/database.ts");
 let providerPayload = null;
 globalThis.fetch = async (_url, request) => {
@@ -165,6 +166,28 @@ const auditedRecipients = [
   { id: null, name: "Externo QA", email: "external@example.test", deliveryType: "cc" }
 ];
 const fingerprint = await buildRecipientFingerprint(auditedRecipients);
+const failedReplay = { id: "send-1", status: "failed", error_code: "provider_403" };
+const replayQuery = {
+  select(columns, options) {
+    if (!options?.head) assert.ok(columns.split(",").includes("error_code"));
+    return this;
+  },
+  eq() { return this; },
+  async gte() { return { count: 0 }; },
+  async maybeSingle() { return { data: failedReplay }; }
+};
+assert.deepEqual(await persistEmailAttempt({
+  admin: { from: () => replayQuery },
+  provider: {
+    configured: () => true,
+    sendEmail: () => assert.fail("El intento repetido no debe invocar al proveedor")
+  },
+  authorized: {
+    requisition: { id: "req-test", organization_id: "org-test", revision_number: 3 },
+    recipients: auditedRecipients
+  },
+  input: { clientOperationId: "operation-00000001" }
+}), { ...failedReplay, duplicate: true, recipientCount: 2 });
 const idempotencyInput = {
   requisitionId: "req-test",
   revisionNumber: 3,
