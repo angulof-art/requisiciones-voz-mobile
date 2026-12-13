@@ -1,4 +1,4 @@
-import { getSupabaseClient } from "./client.js?v=2.0.0-rc.16";
+import { getSupabaseClient } from "./client.js?v=2.0.0-rc.17";
 
 export class AuthSessionError extends Error {
   constructor(message, code = "auth_error", cause = null) {
