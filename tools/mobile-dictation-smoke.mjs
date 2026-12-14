@@ -98,21 +98,38 @@ try {
     const partial = Object.assign([{ transcript: "1 kilo de chile dulce" }], { isFinal: false });
     fakeSpeech.onresult({ resultIndex: 0, results: [confirmed, partial] });
   });
-  const repeatedStop = await page.locator("#voiceButton").evaluate((button) => {
+  const restarted = await page.locator("#voiceButton").evaluate((button) => {
     const before = speechSessions.length;
+    const previous = fakeSpeech;
     button.click();
     button.click();
-    return { before, after: speechSessions.length };
+    previous.finish("50 kilos de tomate");
+    return { before, after: speechSessions.length, previousAborts: previous.aborts };
   });
-  assert.equal(repeatedStop.after, repeatedStop.before);
-  await page.clock.fastForward(3000);
+  assert.equal(restarted.after, restarted.before + 1);
+  assert.equal(restarted.previousAborts, 1);
+  assert.equal(await page.locator("#voiceButton").getAttribute("aria-pressed"), "true");
   assert.equal(await page.locator("#itemsList .item-card").count(), 4);
   assert.equal(await page.locator("#transcriptInput").inputValue(), "1 kilo de chile dulce");
-  await page.locator("#processTranscriptButton").tap();
+  await page.evaluate(() => {
+    const confirmed = Object.assign([{ transcript: "1 kilo de pepino" }], { isFinal: true });
+    fakeSpeech.onresult({ resultIndex: 0, results: [confirmed] });
+  });
   assert.equal(await page.locator("#itemsList .item-card").count(), 5);
+  assert.equal(await page.locator("#voiceButton").getAttribute("aria-pressed"), "false");
+  await page.locator("#processTranscriptButton").tap();
+  assert.equal(await page.locator("#itemsList .item-card").count(), 6);
   assert.equal(await page.locator("#voiceButton").getAttribute("aria-pressed"), "false");
 
   await page.locator("#voiceButton").tap();
+  const restartedWithoutText = await page.locator("#voiceButton").evaluate((button) => {
+    const before = speechSessions.length;
+    button.click();
+    button.click();
+    return speechSessions.length - before;
+  });
+  assert.equal(restartedWithoutText, 1);
+  assert.equal(await page.locator("#voiceButton").getAttribute("aria-pressed"), "true");
   await page.clock.fastForward(13000);
   await page.clock.fastForward(3000);
   assert.match(await page.locator("#speechStatus").textContent(), /Safari no devolvió texto/);
@@ -137,7 +154,18 @@ try {
   await standalone.locator("#voiceButton").tap();
   assert.equal(await standalone.locator("#transcriptInput").evaluate(input => input === document.activeElement), true);
   assert.equal(await standalone.evaluate(() => Boolean(window.usedAppMicrophone)), false);
-  console.log("Dictado móvil: sesiones nuevas, eventos tardíos, cierre pendiente, texto parcial, permisos y teclado en iPhone verificados.");
+  await standalone.locator("#transcriptInput").fill("2 kilos de tomate");
+  await standalone.locator("#processTranscriptButton").tap();
+  assert.equal(await standalone.locator("#itemsList .item-card").count(), 1);
+  const repeatedKeyboard = await standalone.locator("#transcriptInput").evaluate((input) => {
+    input.focus();
+    let refocused = false;
+    input.addEventListener("focus", () => { refocused = true; }, { once: true });
+    document.querySelector("#voiceButton").click();
+    return { refocused, focused: document.activeElement === input };
+  });
+  assert.deepEqual(repeatedKeyboard, { refocused: true, focused: true });
+  console.log("Dictado móvil: segundo intento inmediato, resultados tardíos, texto parcial, permisos y teclado verificados.");
 } finally {
   await browser.close();
 }

@@ -1,5 +1,5 @@
-import { normalizeRequisition } from "./requisitions.js?v=2.0.0-rc.19";
-import { canTransition } from "./workflow.js?v=2.0.0-rc.19";
+import { normalizeRequisition } from "./requisitions.js?v=2.0.0-rc.20";
+import { canTransition } from "./workflow.js?v=2.0.0-rc.20";
 
 const REST_PATH = "/rest/v1";
 const TABLES = ["products", "requisitions", "requisition_items", "requisition_changes"];

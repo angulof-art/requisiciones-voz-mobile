@@ -1,5 +1,5 @@
-import { csvCell } from "./catalog.js?v=2.0.0-rc.19";
-import { STATUS, formatDateParts } from "./requisitions.js?v=2.0.0-rc.19";
+import { csvCell } from "./catalog.js?v=2.0.0-rc.20";
+import { STATUS, formatDateParts } from "./requisitions.js?v=2.0.0-rc.20";
 
 const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 

@@ -1,5 +1,10 @@
 # Pedidos por Voz V2
 
+## Candidata 2.0.0-rc.20
+
+- En iPhone y iPad, otro toque permite volver a dictar aunque Safari todavía esté cerrando la sesión anterior. Los productos ya reconocidos y el texto pendiente se conservan.
+- En la app instalada, el botón vuelve a enfocar el campo aunque iOS haya ocultado el teclado sin quitar el foco.
+
 ## Candidata 2.0.0-rc.19
 
 - En iPhone y iPad, cada intento en Safari usa una sesión de dictado nueva. La app conserva la transcripción parcial para que pueda revisarla.
