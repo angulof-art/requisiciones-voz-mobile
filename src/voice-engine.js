@@ -1,6 +1,6 @@
-import { normalizeText, scoreProductName } from "./catalog.js?v=2.0.0-rc.22";
-import { parseRequisitionText } from "./parser.js?v=2.0.0-rc.22";
-import { addRequisitionItem, roundQuantity } from "./requisitions.js?v=2.0.0-rc.22";
+import { normalizeText, scoreProductName } from "./catalog.js?v=2.0.0-rc.23";
+import { parseRequisitionText } from "./parser.js?v=2.0.0-rc.23";
+import { addRequisitionItem, roundQuantity } from "./requisitions.js?v=2.0.0-rc.23";
 
 export function processVoiceRequest(text, currentItems = [], catalog = []) {
   const originalText = String(text || "").trim();

@@ -1,5 +1,5 @@
-import { csvCell, groupItemsByFamily } from "./catalog.js?v=2.0.0-rc.22";
-import { STATUS, addRequisitionItem, formatDateParts } from "./requisitions.js?v=2.0.0-rc.22";
+import { csvCell, groupItemsByFamily } from "./catalog.js?v=2.0.0-rc.23";
+import { STATUS, addRequisitionItem, formatDateParts } from "./requisitions.js?v=2.0.0-rc.23";
 
 const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 const PDF_FIRST_ROW_Y = 650;

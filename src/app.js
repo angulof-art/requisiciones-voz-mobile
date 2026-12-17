@@ -5,8 +5,8 @@ import {
   normalizeCatalogProduct,
   parseList,
   unitOptions
-} from "./catalog.js?v=2.0.0-rc.22";
-import { downloadExcel, downloadPdf, shareRequisition } from "./exporters.js?v=2.0.0-rc.22";
+} from "./catalog.js?v=2.0.0-rc.23";
+import { downloadExcel, downloadPdf, shareRequisition } from "./exporters.js?v=2.0.0-rc.23";
 import {
   STATUS,
   addChange,
@@ -25,7 +25,7 @@ import {
   normalizeItem,
   validateRequisition,
   validateRequisitionItem
-} from "./requisitions.js?v=2.0.0-rc.22";
+} from "./requisitions.js?v=2.0.0-rc.23";
 import {
   clearCurrentRequisition,
   getStorageDiagnostics,
@@ -42,14 +42,14 @@ import {
   saveSettings,
   saveSyncQueue,
   upsertRequisition
-} from "./storage.js?v=2.0.0-rc.22";
+} from "./storage.js?v=2.0.0-rc.23";
 import {
   claimLegacyLocalData,
   initializeStorage,
   loadCachedAuthContext,
   saveCachedAuthContext,
   setStorageContext
-} from "./storage.js?v=2.0.0-rc.22";
+} from "./storage.js?v=2.0.0-rc.23";
 import {
   classifySupabaseError,
   fetchProductAliases,
@@ -63,27 +63,27 @@ import {
   syncAllToSupabase,
   testSupabase,
   validatePublishableKey
-} from "./supabase.js?v=2.0.0-rc.22";
-import { getSupabaseClient } from "./auth/client.js?v=2.0.0-rc.22";
-import { loadUserContextWithRetry, selectActiveContext } from "./auth/context.js?v=2.0.0-rc.22";
-import { PERMISSIONS, hasPermission, hasRole } from "./auth/permissions.js?v=2.0.0-rc.22";
+} from "./supabase.js?v=2.0.0-rc.23";
+import { getSupabaseClient } from "./auth/client.js?v=2.0.0-rc.23";
+import { loadUserContextWithRetry, selectActiveContext } from "./auth/context.js?v=2.0.0-rc.23";
+import { PERMISSIONS, hasPermission, hasRole } from "./auth/permissions.js?v=2.0.0-rc.23";
 import {
   onAuthStateChange,
   restoreSession,
   signInWithPassword,
   signOut
-} from "./auth/session.js?v=2.0.0-rc.22";
-import { enrichCatalogWithAliases, processVoiceRequest } from "./voice-engine.js?v=2.0.0-rc.22";
-import { buildOperationalReport } from "./reports.js?v=2.0.0-rc.22";
-import { createEmailDistributionController } from "./email/ui.js?v=2.0.0-rc.22";
+} from "./auth/session.js?v=2.0.0-rc.23";
+import { enrichCatalogWithAliases, processVoiceRequest } from "./voice-engine.js?v=2.0.0-rc.23";
+import { buildOperationalReport } from "./reports.js?v=2.0.0-rc.23";
+import { createEmailDistributionController } from "./email/ui.js?v=2.0.0-rc.23";
 import {
   FULFILLMENT_STATUS,
   deriveRequisitionFulfillmentStatus,
   resolveRequiredAt,
   transitionRequisition,
   updateItemFulfillment
-} from "./workflow.js?v=2.0.0-rc.22";
-import { APP_VERSION } from "./version.js?v=2.0.0-rc.22";
+} from "./workflow.js?v=2.0.0-rc.23";
+import { APP_VERSION } from "./version.js?v=2.0.0-rc.23";
 
 let state = null;
 let appSession = null;
@@ -96,12 +96,10 @@ const undoStack = [];
 let recognition = null;
 const isAppleTouchDevice = /iPhone|iPad|iPod/.test(navigator.userAgent)
   || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-const tapToTalk = isAppleTouchDevice || window.matchMedia("(pointer: coarse)").matches;
 const SpeechRecognition = isAppleTouchDevice
   ? window.webkitSpeechRecognition || window.SpeechRecognition
   : window.SpeechRecognition || window.webkitSpeechRecognition;
-const appleKeyboardOnly = isAppleTouchDevice
-  && (!SpeechRecognition || navigator.standalone === true || window.matchMedia("(display-mode: standalone)").matches);
+const appleKeyboardOnly = isAppleTouchDevice && !SpeechRecognition;
 let appleKeyboardFallback = appleKeyboardOnly;
 let recognitionStartTimer = null;
 let recognitionStarting = false;
@@ -487,14 +485,10 @@ function bindEvents() {
     scheduleAutoSave();
   });
 
-  if (tapToTalk) {
-    els.voiceButton.addEventListener("click", toggleSpeech);
-  } else {
-    els.voiceButton.addEventListener("pointerdown", startPressToTalk);
-    els.voiceButton.addEventListener("pointerup", stopPressToTalk);
-    els.voiceButton.addEventListener("pointercancel", stopPressToTalk);
-    els.voiceButton.addEventListener("keydown", handleVoiceKeyboard);
-  }
+  els.voiceButton.addEventListener("click", toggleSpeech);
+  els.voiceButton.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && event.repeat) event.preventDefault();
+  });
   els.processTranscriptButton.addEventListener("click", processTranscript);
   els.keyboardDictationButton.addEventListener("click", () => {
     if (!appleKeyboardFallback) {
@@ -852,27 +846,6 @@ function processTranscript(textOverride = null) {
   showDuplicateSuggestion(true);
   toast(voiceResult.message);
   return true;
-}
-
-function startPressToTalk(event) {
-  if (event.button !== 0 || els.voiceButton.disabled || dictationSessionActive) return;
-  event.preventDefault();
-  els.voiceButton.setPointerCapture?.(event.pointerId);
-  toggleSpeech();
-  navigator.vibrate?.(25);
-}
-
-function stopPressToTalk(event) {
-  if (!dictationSessionActive) return;
-  event.preventDefault();
-  stopDictationSession();
-  navigator.vibrate?.([18, 35, 18]);
-}
-
-function handleVoiceKeyboard(event) {
-  if (!["Enter", " "].includes(event.key) || event.repeat) return;
-  event.preventDefault();
-  toggleSpeech();
 }
 
 function addQuickProduct(event) {
@@ -2029,8 +2002,7 @@ function setupSpeechRecognition() {
     if (appleKeyboardOnly) els.speechStatus.textContent = "Abra el teclado para usar el dictado de su iPhone o iPad.";
     return;
   }
-  recognition = createSpeechRecognizer();
-  if (!recognition) {
+  if (!SpeechRecognition) {
     els.voiceButton.disabled = true;
     els.voicePrimary.textContent = "Voz no disponible";
     els.voiceSecondary.textContent = "Use el micrófono del teclado";
@@ -2064,7 +2036,7 @@ function createSpeechRecognizer() {
     els.voiceButton.classList.add("listening");
     els.voiceButton.setAttribute("aria-pressed", "true");
     els.voicePrimary.textContent = "Escuchando";
-    els.voiceSecondary.textContent = tapToTalk ? "Toque para terminar" : "Suelte para terminar";
+    els.voiceSecondary.textContent = "Toque para terminar";
     els.speechStatus.textContent = "Escuchando... puede dictar varios productos.";
     if (isAppleTouchDevice) armAppleSpeechWatchdog();
   };
@@ -2083,10 +2055,7 @@ function createSpeechRecognizer() {
       finishDictationSession(message, !interrupted);
       return;
     }
-    els.speechStatus.textContent = describeSpeechError(error);
-    dictationSessionActive = false;
-    clearDictationTimers();
-    stopSpeechUi();
+    finishDictationSession(describeSpeechError(error));
   };
   recognizer.onend = () => {
     if (recognizer !== recognition) return;
@@ -2116,7 +2085,7 @@ function createSpeechRecognizer() {
       if (finalText) speechSessionFinalText = mergeSpeechText(speechSessionFinalText, finalText).text;
       applePartialText = preview;
       if (speechSessionFinalText && finalText && !preview) {
-        completeAppleRecognition();
+        completeSpeechRecognition();
         return;
       }
       if (dictationSessionActive) armAppleSpeechWatchdog();
@@ -2196,8 +2165,7 @@ function stripLeadingConjunction(value) {
 
 function toggleSpeech() {
   if (dictationEndingNormally) {
-    if (!isAppleTouchDevice) return;
-    completeAppleRecognition();
+    completeSpeechRecognition();
     // El toque solicita un nuevo intento aunque el anterior no devolviera texto.
     if (appleKeyboardFallback) {
       appleKeyboardFallback = false;
@@ -2212,16 +2180,17 @@ function toggleSpeech() {
     openKeyboardDictation();
     return;
   }
-  if (isAppleTouchDevice) {
-    recognition = createSpeechRecognizer();
-    if (!recognition) {
+  recognition = createSpeechRecognizer();
+  if (!recognition) {
+    if (isAppleTouchDevice) {
       appleKeyboardFallback = true;
       stopSpeechUi();
       openKeyboardDictation();
-      return;
+    } else {
+      els.speechStatus.textContent = "No se pudo iniciar el micrófono. Toque para volver a intentarlo.";
     }
+    return;
   }
-  if (!recognition) return;
   dictationSessionActive = true;
   dictationEndingNormally = false;
   dictationDeadline = Date.now() + 45000;
@@ -2244,10 +2213,8 @@ function startRecognitionChunk() {
   try {
     recognitionStarting = true;
     els.speechStatus.textContent = "Activando micrófono…";
-    if (isAppleTouchDevice) {
-      els.voicePrimary.textContent = "Activando";
-      els.voiceSecondary.textContent = "Toque para cancelar";
-    }
+    els.voicePrimary.textContent = "Activando";
+    els.voiceSecondary.textContent = "Toque para cancelar";
     window.clearTimeout(recognitionStartTimer);
     recognitionStartTimer = window.setTimeout(() => {
       if (!recognitionStarting) return;
@@ -2259,18 +2226,8 @@ function startRecognitionChunk() {
       els.speechStatus.textContent = "El micrófono no inició. Revise el permiso del navegador o use el micrófono del teclado.";
     }, isAppleTouchDevice ? 10000 : 15000);
     recognition.start();
-  } catch (error) {
-    if (isAppleTouchDevice) {
-      const recognizer = recognition;
-      finishDictationSession("No se pudo iniciar el micrófono. Use el dictado del teclado.");
-      try { recognizer.abort(); } catch { /* The session could not start. */ }
-      return;
-    }
-    if (error.name === "InvalidStateError") return;
-    dictationSessionActive = false;
-    clearDictationTimers();
-    stopSpeechUi();
-    els.speechStatus.textContent = "No se pudo iniciar el micrófono. Use el micrófono del teclado o revise los permisos.";
+  } catch {
+    completeSpeechRecognition("No se pudo iniciar el micrófono. Inténtelo de nuevo o use el dictado del teclado.");
   }
 }
 
@@ -2287,31 +2244,29 @@ function stopDictationSession() {
   }
   if (isListening) {
     try {
-      if (isAppleTouchDevice) {
-        els.voicePrimary.textContent = "Procesando";
-        els.voiceSecondary.textContent = "Toque para volver a dictar";
-        els.speechStatus.textContent = "Terminando el dictado…";
-        recognitionFinishTimer = window.setTimeout(completeAppleRecognition, 2500);
-      }
+      els.voicePrimary.textContent = "Procesando";
+      els.voiceSecondary.textContent = "Toque para volver a dictar";
+      els.speechStatus.textContent = "Terminando el dictado…";
+      recognitionFinishTimer = window.setTimeout(completeSpeechRecognition, 2500);
       recognition.stop();
     } catch {
-      finishDictationSession();
+      completeSpeechRecognition();
     }
   } else if (wasActive) {
     finishDictationSession();
   }
 }
 
-function completeAppleRecognition() {
+function completeSpeechRecognition(errorMessage = "") {
   const previous = recognition;
-  finishDictationSession();
+  finishDictationSession(errorMessage);
   try { previous?.abort(); } catch { /* The browser already closed the previous session. */ }
 }
 
 function cancelDictationSession() {
   const recognizer = recognition;
   const recognizerActive = isListening || recognitionStarting || dictationEndingNormally;
-  if (isAppleTouchDevice) recognition = null;
+  recognition = null;
   dictationSessionActive = false;
   dictationEndingNormally = false;
   clearDictationTimers();
@@ -2345,13 +2300,17 @@ function finishDictationSession(errorMessage = "", enableKeyboardFallback = true
   dictationSessionActive = false;
   dictationEndingNormally = false;
   isListening = false;
+  recognition = null;
   clearDictationTimers();
   if (isAppleTouchDevice) {
-    recognition = null;
     if (shouldSummarize && finishAppleTranscript(errorMessage, enableKeyboardFallback)) return;
   }
   stopSpeechUi();
   if (!shouldSummarize) return;
+  if (errorMessage) {
+    els.speechStatus.textContent = errorMessage;
+    return;
+  }
   const added = Math.max(0, state.current.items.length - dictationStartingItemCount);
   els.speechStatus.textContent = added
     ? `Dictado finalizado: ${added} ${added === 1 ? "producto agregado" : "productos agregados"}.`
@@ -2393,7 +2352,7 @@ function stopSpeechUi() {
   isListening = false;
   els.voiceButton.classList.remove("listening");
   els.voiceButton.setAttribute("aria-pressed", "false");
-  els.voicePrimary.textContent = appleKeyboardFallback ? "Dictar con teclado" : tapToTalk ? "Toque y hable" : "Mantenga y hable";
+  els.voicePrimary.textContent = appleKeyboardFallback ? "Dictar con teclado" : "Toque y hable";
   els.voiceSecondary.textContent = appleKeyboardFallback ? "Abra el teclado" : "Puede pedir varios productos";
   els.keyboardDictationButton.hidden = !isAppleTouchDevice || appleKeyboardOnly;
   els.keyboardDictationButton.textContent = appleKeyboardFallback ? "Probar micrófono de la app" : "Dictar con el teclado";
@@ -2443,7 +2402,7 @@ function renderSummary() {
   els.confirmButton.hidden = !["draft", "review"].includes(state.current.status);
   els.confirmButton.textContent = guestMode ? "Guardar pedido local" : "Enviar pedido";
   const editable = ["draft", "review"].includes(state.current.status);
-  els.voiceButton.disabled = !editable || (!isAppleTouchDevice && !recognition);
+  els.voiceButton.disabled = !editable || (!isAppleTouchDevice && !SpeechRecognition);
   els.transcriptInput.disabled = !editable;
   els.processTranscriptButton.disabled = !editable;
   els.keyboardDictationButton.disabled = !editable;

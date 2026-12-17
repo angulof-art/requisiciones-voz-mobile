@@ -728,6 +728,7 @@ h2 {
 }
 
 .voice-button {
+  touch-action: manipulation;
   display: grid;
   place-items: center;
   align-content: center;

@@ -8,10 +8,7 @@ const browser = process.env.QA_BROWSER === "webkit"
     args: ["--no-sandbox"]
   });
 const base = process.env.QA_URL || "http://127.0.0.1:4177/";
-try {
-  const context = await browser.newContext({ ...devices["iPhone 13"], serviceWorkers: "block" });
-  await context.route("**/*", route => route.request().url().startsWith(base) ? route.continue() : route.abort());
-  await context.addInitScript(() => {
+function installSpeechMock() {
     window.SpeechRecognition = undefined;
     window.speechOptions = {};
     window.speechSessions = [];
@@ -20,13 +17,17 @@ try {
         window.fakeSpeech = this;
         window.speechSessions.push(this);
         this.starts = 0;
+        this.stops = 0;
         this.aborts = 0;
       }
       start() {
         if (++this.starts > 1) throw new DOMException("Already started", "InvalidStateError");
         if (!speechOptions.suppressStart) this.onstart();
       }
-      stop() { if (!speechOptions.suppressEnd) this.onend(); }
+      stop() {
+        this.stops++;
+        if (!speechOptions.suppressEnd) this.onend();
+      }
       abort() { this.aborts++; this.onend(); }
       finish(text) {
         const result = [{ transcript: text }];
@@ -35,7 +36,12 @@ try {
         this.onend();
       }
     };
-  });
+}
+
+try {
+  const context = await browser.newContext({ ...devices["iPhone 13"], serviceWorkers: "block" });
+  await context.route("**/*", route => route.request().url().startsWith(base) ? route.continue() : route.abort());
+  await context.addInitScript(installSpeechMock);
   const page = await context.newPage();
   await page.clock.install();
   await page.goto(base);
@@ -149,15 +155,18 @@ try {
   assert.match(await fallback.locator("#speechStatus").textContent(), /micrófono del teclado/);
 
   const installed = await browser.newContext({ ...devices["iPhone 13"], serviceWorkers: "block" });
+  await installed.addInitScript(installSpeechMock);
   await installed.addInitScript(() => {
     Object.defineProperty(navigator, "standalone", { value: true });
-    window.webkitSpeechRecognition = class { constructor() { window.usedAppMicrophone = true; } };
   });
   const standalone = await installed.newPage();
   await standalone.goto(base);
   await standalone.locator("#voiceButton").tap();
+  assert.equal(await standalone.evaluate(() => fakeSpeech.starts), 1);
+  await standalone.locator("#voiceButton").tap();
+  assert.equal(await standalone.evaluate(() => fakeSpeech.stops), 1);
+  await standalone.locator("#voiceButton").tap();
   assert.equal(await standalone.locator("#transcriptInput").evaluate(input => input === document.activeElement), true);
-  assert.equal(await standalone.evaluate(() => Boolean(window.usedAppMicrophone)), false);
   await standalone.locator("#transcriptInput").fill("2 kilos de tomate");
   await standalone.locator("#processTranscriptButton").tap();
   assert.equal(await standalone.locator("#itemsList .item-card").count(), 1);
@@ -169,7 +178,38 @@ try {
     return { refocused, focused: document.activeElement === input };
   });
   assert.deepEqual(repeatedKeyboard, { refocused: true, focused: true });
-  console.log("Dictado móvil: segundo intento inmediato, resultados tardíos, texto parcial, permisos y teclado verificados.");
+
+  for (const [platform, options] of [["PC", devices["Desktop Chrome"]], ["Android", devices["Pixel 7"]]]) {
+    const deviceContext = await browser.newContext({ ...options, serviceWorkers: "block" });
+    await deviceContext.route("**/*", route => route.request().url().startsWith(base) ? route.continue() : route.abort());
+    await deviceContext.addInitScript(installSpeechMock);
+    const devicePage = await deviceContext.newPage();
+    await devicePage.goto(base);
+    const voice = devicePage.locator("#voiceButton");
+    if (platform === "PC") {
+      await voice.hover();
+      await devicePage.mouse.down();
+      assert.equal(await devicePage.evaluate(() => speechSessions.length), 0);
+      await devicePage.mouse.up();
+    } else {
+      await voice.tap();
+    }
+    assert.equal(await voice.getAttribute("aria-pressed"), "true", platform);
+    assert.equal(await devicePage.evaluate(() => fakeSpeech.stops), 0, platform);
+    await voice.click();
+    assert.equal(await devicePage.evaluate(() => fakeSpeech.stops), 1, platform);
+    assert.equal(await voice.getAttribute("aria-pressed"), "false", platform);
+    await voice.press("Space");
+    assert.equal(await voice.getAttribute("aria-pressed"), "true", platform);
+    await devicePage.evaluate(() => fakeSpeech.finish("2 kilos de tomate"));
+    assert.equal(await devicePage.locator("#itemsList .item-card").count(), 1, platform);
+    await devicePage.evaluate(() => { fakeSpeech.onerror({ error: "aborted" }); fakeSpeech.onend(); });
+    assert.match(await devicePage.locator("#speechStatus").textContent(), /El dictado se detuvo/, platform);
+    await voice.click();
+    assert.equal(await voice.getAttribute("aria-pressed"), "true", platform);
+    await deviceContext.close();
+  }
+  console.log("Dictado por toque en iPhone, Android y PC, con permisos, interrupciones y teclado verificados.");
 } finally {
   await browser.close();
 }

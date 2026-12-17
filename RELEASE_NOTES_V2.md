@@ -1,5 +1,9 @@
 # Pedidos por Voz V2
 
+## Candidata 2.0.0-rc.23
+
+- Un toque inicia el dictado y otro lo detiene en teléfonos, tabletas y computadoras. Si el navegador lo interrumpe, el botón queda disponible para volver a intentarlo.
+
 ## Candidata 2.0.0-rc.22
 
 - El PDF aprovecha el espacio de una página A4 para mostrar un pedido de 17 productos y seis familias. Los pedidos más largos continúan en páginas adicionales.
