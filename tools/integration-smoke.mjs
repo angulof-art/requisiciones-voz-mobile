@@ -129,7 +129,36 @@ const groupedPdf = Buffer.from(await requisitionToPdfBlob(familyExample, "24", c
 assert.ok(groupedPdf.indexOf("(Frutas)") < groupedPdf.indexOf("(Banano)"));
 assert.ok(groupedPdf.indexOf("(Banano)") < groupedPdf.indexOf("(Sandía negra)"));
 assert.ok(groupedPdf.indexOf("(Mariscos y pescados)") < groupedPdf.indexOf("(Vegetales)"));
-const longFruitOrder = { ...fruitOnly, items: Array.from({ length: 25 }, () => fruitOnly.items[0]) };
+const picturedOrder = {
+  ...familyExample,
+  items: [
+    ...familyExample.items.filter((item) => item.productName !== "Aceite Dorofrit"),
+    ...["Aceite Soya Clover (pichinga)", "Arroz", "Azúcar", "Condimento Mixto", "Frijoles Rojo Don Pedro 2,0",
+      "Paprika", "Alas de Pollo", "Filete de Pechuga de Pollo Fresco", "Papaya madura", "Lechuga"]
+      .map((productName) => ({ productName, quantity: 1, unit: "und" })),
+    { productName: "Aceite Dorofrit", quantity: 1, unit: "pichinga" },
+    { productName: "Aceite Dorofrit", quantity: 2, unit: "pichinga" }
+  ]
+};
+const picturedPdf = Buffer.from(await requisitionToPdfBlob(picturedOrder, "24", catalog).arrayBuffer()).toString("latin1");
+assert.match(picturedPdf, /\/Type \/Pages [^\n]+ \/Count 1 >>/);
+assert.equal((picturedPdf.match(/\(Aceite Dorofrit\)/g) || []).length, 1);
+assert.match(picturedPdf, /\(Aceite Dorofrit\) Tj ET\s+BT \/F1 8 Tf 305 \d+ Td \(3\) Tj ET/);
+assert.ok(picturedPdf.indexOf("(Aceite Dorofrit)") < picturedPdf.indexOf("(Aceite Soya Clover"));
+assert.ok(picturedPdf.indexOf("(Lechuga)") < picturedPdf.indexOf("(Tomate)"));
+assert.equal(picturedOrder.items.length, 18);
+const splitFulfillment = {
+  ...picturedOrder,
+  items: [...picturedOrder.items, { productName: "Aceite Dorofrit", quantity: 1, unit: "pichinga", deliveredQuantity: 1, fulfillmentStatus: "delivered" }]
+};
+const splitPdf = Buffer.from(await requisitionToPdfBlob(splitFulfillment, "24", catalog).arrayBuffer()).toString("latin1");
+assert.equal((splitPdf.match(/\(Aceite Dorofrit\)/g) || []).length, 2);
+const longFruitOrder = {
+  ...fruitOnly,
+  items: Array.from({ length: 25 }, (_, index) => ({
+    productName: `Fruta de prueba ${index + 1}`, category: "Frutas", quantity: 1, unit: "kg"
+  }))
+};
 const longPdf = Buffer.from(await requisitionToPdfBlob(longFruitOrder, "24", catalog).arrayBuffer()).toString("latin1");
 assert.equal((longPdf.match(/\(Frutas\)/g) || []).length, 2);
 const groupedXlsx = Buffer.from(await requisitionToXlsxBlob(familyExample, catalog).arrayBuffer()).toString("utf8");

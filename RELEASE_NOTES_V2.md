@@ -1,5 +1,10 @@
 # Pedidos por Voz V2
 
+## Candidata 2.0.0-rc.22
+
+- El PDF aprovecha el espacio de una página A4 para mostrar un pedido de 17 productos y seis familias. Los pedidos más largos continúan en páginas adicionales.
+- El PDF consolida las líneas pendientes del mismo producto y unidad al generarse, incluso en pedidos guardados.
+
 ## Candidata 2.0.0-rc.21
 
 - El pedido suma cantidades del mismo producto y unidad al dictar o agregar productos frecuentes. Las líneas pendientes de revisión conservan esa condición.

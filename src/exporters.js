@@ -1,7 +1,11 @@
-import { csvCell, groupItemsByFamily } from "./catalog.js?v=2.0.0-rc.21";
-import { STATUS, formatDateParts } from "./requisitions.js?v=2.0.0-rc.21";
+import { csvCell, groupItemsByFamily } from "./catalog.js?v=2.0.0-rc.22";
+import { STATUS, addRequisitionItem, formatDateParts } from "./requisitions.js?v=2.0.0-rc.22";
 
 const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+const PDF_FIRST_ROW_Y = 650;
+const PDF_LAST_ROW_Y = 100;
+const PDF_ROW_STEP = 25;
+const PDF_ROWS_PER_PAGE = Math.floor((PDF_FIRST_ROW_Y - PDF_LAST_ROW_Y) / PDF_ROW_STEP) + 1;
 
 const ORDER_HEADERS = [
   "Producto",
@@ -105,18 +109,23 @@ export function downloadExcel(requisition, catalogOrHourFormat = [], hourFormat 
   );
 }
 
+function groupPdfItems(requisition, catalog) {
+  const consolidated = [];
+  for (const item of requisition.items || []) addRequisitionItem(consolidated, item);
+  return groupItemsByFamily(consolidated, catalog);
+}
+
 export function requisitionToPdfBlob(requisition, hourFormat = "24", catalog = []) {
-  const pageSize = 22;
   const pages = [[]];
   let page = pages[0];
-  for (const { family, items } of groupItemsByFamily(requisition.items, catalog)) {
+  for (const { family, items } of groupPdfItems(requisition, catalog)) {
     let offset = 0;
     while (offset < items.length) {
-      if (page.length > pageSize - 2) {
+      if (page.length > PDF_ROWS_PER_PAGE - 2) {
         page = [];
         pages.push(page);
       }
-      const next = items.slice(offset, offset + pageSize - page.length - 1);
+      const next = items.slice(offset, offset + PDF_ROWS_PER_PAGE - page.length - 1);
       page.push({ family }, ...next.map((item) => ({ item })));
       offset += next.length;
     }
@@ -152,7 +161,7 @@ export function buildPrintableHtml(requisition, hourFormat = "24", catalog = [])
   const status = STATUS[requisition.status] || requisition.status;
   const required = formatDateParts(requisition.requiredAt || requisition.createdAt, hourFormat);
   let rowNumber = 0;
-  const rows = groupItemsByFamily(requisition.items, catalog).map(({ family, items }) => `<tbody>
+  const rows = groupPdfItems(requisition, catalog).map(({ family, items }) => `<tbody>
       <tr class="family"><th colspan="8" scope="rowgroup">${escapeHtml(family)}</th></tr>
       ${items.map((item) => `
         <tr>
@@ -278,13 +287,13 @@ function buildPdfPage(requisition, rows, hourFormat, pageNumber) {
     textCommand(445, 669, 8, "UNIDAD", true),
     textCommand(495, 669, 8, "ESTADO", true)
   ];
-  let y = 650;
+  let y = PDF_FIRST_ROW_Y;
   const printableRows = rows.length ? rows : [{ item: { productName: "Sin productos", quantity: 0, unit: "" } }];
   for (const { family, item } of printableRows) {
     if (family) {
       commands.push(`q 0.91 0.96 0.94 rg 42 ${y - 2} 511 19 re f Q`);
       commands.push(textCommand(47, y + 5, 10, truncatePdfText(family, 75), true));
-      y -= 25;
+      y -= PDF_ROW_STEP;
       continue;
     }
     commands.push("0.82 0.86 0.85 RG 0.5 w 42 " + (y - 12) + " m 553 " + (y - 12) + " l S");
@@ -295,7 +304,7 @@ function buildPdfPage(requisition, rows, hourFormat, pageNumber) {
     commands.push(textCommand(495, y + 5, 7, truncatePdfText(item.fulfillmentStatus || "requested", 14)));
     const note = fulfillmentDetail(item);
     if (note) commands.push(textCommand(44, y - 7, 7, truncatePdfText(note, 80)));
-    y -= 25;
+    y -= PDF_ROW_STEP;
   }
   commands.push("0.2 0.2 0.2 RG 0.7 w 42 75 m 250 75 l S", "0.2 0.2 0.2 RG 0.7 w 340 75 m 553 75 l S");
   commands.push(textCommand(42, 60, 8, "Revisado por"), textCommand(340, 60, 8, "Firma / recibido"));
