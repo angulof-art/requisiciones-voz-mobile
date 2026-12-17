@@ -50,11 +50,15 @@ try {
   assert.equal(await page.locator("#voiceButton").getAttribute("aria-pressed"), "false");
   assert.equal(await page.evaluate(() => fakeSpeech.starts), 1);
   await page.locator("#voiceButton").tap();
+  await page.evaluate(() => { fakeSpeech.onerror({ error: "aborted" }); fakeSpeech.onend(); });
+  assert.match(await page.locator("#speechStatus").textContent(), /Safari interrumpió/);
+  assert.match(await page.locator("#voiceButton").textContent(), /Toque y hable/);
+  await page.locator("#voiceButton").tap();
   await page.evaluate(() => { fakeSpeech.onerror({ error: "not-allowed" }); fakeSpeech.onend(); });
   assert.match(await page.locator("#speechStatus").textContent(), /micrófono del teclado/);
   await page.locator("#voiceButton").tap();
   assert.equal(await page.locator("#transcriptInput").evaluate(input => input === document.activeElement), true);
-  assert.equal(await page.evaluate(() => speechSessions.length), 2);
+  assert.equal(await page.evaluate(() => speechSessions.length), 3);
 
   await page.evaluate(() => { speechOptions.suppressStart = true; });
   await page.getByRole("button", { name: "Probar micrófono de la app" }).tap();

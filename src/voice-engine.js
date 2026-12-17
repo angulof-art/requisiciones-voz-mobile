@@ -1,5 +1,6 @@
-import { normalizeText, scoreProductName } from "./catalog.js?v=2.0.0-rc.20";
-import { parseRequisitionText } from "./parser.js?v=2.0.0-rc.20";
+import { normalizeText, scoreProductName } from "./catalog.js?v=2.0.0-rc.21";
+import { parseRequisitionText } from "./parser.js?v=2.0.0-rc.21";
+import { addRequisitionItem, roundQuantity } from "./requisitions.js?v=2.0.0-rc.21";
 
 export function processVoiceRequest(text, currentItems = [], catalog = []) {
   const originalText = String(text || "").trim();
@@ -37,7 +38,7 @@ export function processVoiceRequest(text, currentItems = [], catalog = []) {
     if (matching.length !== 1) return result("none", items, [], { type: "add-more" }, "No se sumaron cantidades: indique una línea con la misma unidad.");
     const target = matching[0];
     if (!parsed?.quantity) return result("none", items, [], { type: "add-more" }, "No pude identificar la cantidad adicional.");
-    target.quantity = Number(target.quantity) + parsed.quantity;
+    target.quantity = roundQuantity(Number(target.quantity) + parsed.quantity);
     target.requestedQuantity = target.quantity;
     if (parsed.unitExplicit) target.unit = parsed.unit;
     return result("add-more", items, [target], { type: "add-more" }, `${target.productName} actualizado a ${target.quantity} ${target.unit}.`);
@@ -72,8 +73,17 @@ export function processVoiceRequest(text, currentItems = [], catalog = []) {
   }
 
   if (!parsed.items.length) return result("none", items, [], parsed.command, "No pude identificar productos.", parsed);
-  items.push(...structuredCloneSafe(parsed.items));
-  return result("add", items, parsed.items, parsed.command, `${parsed.items.length} producto(s) agregado(s).`, parsed);
+  const previousCount = items.length;
+  const affected = new Map();
+  for (const item of structuredCloneSafe(parsed.items)) {
+    const updated = addRequisitionItem(items, item);
+    affected.set(updated.id, updated);
+  }
+  const added = items.length - previousCount;
+  const message = added === parsed.items.length
+    ? `${added} producto(s) agregado(s).`
+    : "Pedido actualizado. Se sumaron las cantidades de los productos repetidos.";
+  return result("add", items, [...affected.values()], parsed.command, message, parsed);
 }
 
 export function enrichCatalogWithAliases(catalog = [], aliases = {}) {

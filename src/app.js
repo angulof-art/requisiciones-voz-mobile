@@ -1,14 +1,16 @@
 import {
   catalogFromCsv,
+  groupItemsByFamily,
   normalizeText,
   normalizeCatalogProduct,
   parseList,
   unitOptions
-} from "./catalog.js?v=2.0.0-rc.20";
-import { downloadExcel, downloadPdf, shareRequisition } from "./exporters.js?v=2.0.0-rc.20";
+} from "./catalog.js?v=2.0.0-rc.21";
+import { downloadExcel, downloadPdf, shareRequisition } from "./exporters.js?v=2.0.0-rc.21";
 import {
   STATUS,
   addChange,
+  addRequisitionItem,
   clone,
   combineDuplicateItems,
   createId,
@@ -23,7 +25,7 @@ import {
   normalizeItem,
   validateRequisition,
   validateRequisitionItem
-} from "./requisitions.js?v=2.0.0-rc.20";
+} from "./requisitions.js?v=2.0.0-rc.21";
 import {
   clearCurrentRequisition,
   getStorageDiagnostics,
@@ -40,14 +42,14 @@ import {
   saveSettings,
   saveSyncQueue,
   upsertRequisition
-} from "./storage.js?v=2.0.0-rc.20";
+} from "./storage.js?v=2.0.0-rc.21";
 import {
   claimLegacyLocalData,
   initializeStorage,
   loadCachedAuthContext,
   saveCachedAuthContext,
   setStorageContext
-} from "./storage.js?v=2.0.0-rc.20";
+} from "./storage.js?v=2.0.0-rc.21";
 import {
   classifySupabaseError,
   fetchProductAliases,
@@ -61,27 +63,27 @@ import {
   syncAllToSupabase,
   testSupabase,
   validatePublishableKey
-} from "./supabase.js?v=2.0.0-rc.20";
-import { getSupabaseClient } from "./auth/client.js?v=2.0.0-rc.20";
-import { loadUserContextWithRetry, selectActiveContext } from "./auth/context.js?v=2.0.0-rc.20";
-import { PERMISSIONS, hasPermission, hasRole } from "./auth/permissions.js?v=2.0.0-rc.20";
+} from "./supabase.js?v=2.0.0-rc.21";
+import { getSupabaseClient } from "./auth/client.js?v=2.0.0-rc.21";
+import { loadUserContextWithRetry, selectActiveContext } from "./auth/context.js?v=2.0.0-rc.21";
+import { PERMISSIONS, hasPermission, hasRole } from "./auth/permissions.js?v=2.0.0-rc.21";
 import {
   onAuthStateChange,
   restoreSession,
   signInWithPassword,
   signOut
-} from "./auth/session.js?v=2.0.0-rc.20";
-import { enrichCatalogWithAliases, processVoiceRequest } from "./voice-engine.js?v=2.0.0-rc.20";
-import { buildOperationalReport } from "./reports.js?v=2.0.0-rc.20";
-import { createEmailDistributionController } from "./email/ui.js?v=2.0.0-rc.20";
+} from "./auth/session.js?v=2.0.0-rc.21";
+import { enrichCatalogWithAliases, processVoiceRequest } from "./voice-engine.js?v=2.0.0-rc.21";
+import { buildOperationalReport } from "./reports.js?v=2.0.0-rc.21";
+import { createEmailDistributionController } from "./email/ui.js?v=2.0.0-rc.21";
 import {
   FULFILLMENT_STATUS,
   deriveRequisitionFulfillmentStatus,
   resolveRequiredAt,
   transitionRequisition,
   updateItemFulfillment
-} from "./workflow.js?v=2.0.0-rc.20";
-import { APP_VERSION } from "./version.js?v=2.0.0-rc.20";
+} from "./workflow.js?v=2.0.0-rc.21";
+import { APP_VERSION } from "./version.js?v=2.0.0-rc.21";
 
 let state = null;
 let appSession = null;
@@ -114,6 +116,7 @@ let dictationDeadline = 0;
 let dictationStopTimer = null;
 let recognitionRestartTimer = null;
 let dictationStartingItemCount = 0;
+let dictationChangedOrder = false;
 let dictationEndingNormally = false;
 let autoSaveTimer = null;
 let autoSyncTimer = null;
@@ -893,11 +896,14 @@ function addQuickProduct(event) {
     confidenceBand: "high",
     needsReview: false
   });
-  state.current.items.push(item);
-  addChange(state.current, "agregar_frecuente", null, item);
+  const previousCount = state.current.items.length;
+  const updated = addRequisitionItem(state.current.items, item);
+  addChange(state.current, "agregar_frecuente", null, updated);
   autoSaveOrder();
   render();
-  toast(`${product.officialName} agregado.`);
+  toast(state.current.items.length === previousCount
+    ? `${product.officialName} actualizado a ${updated.quantity} ${updated.unit}.`
+    : `${product.officialName} agregado.`);
 }
 
 async function saveCurrentAsTemplate() {
@@ -946,7 +952,7 @@ async function applyFavoriteTemplate(event) {
     confidenceBand: "high",
     needsReview: false
   }));
-  state.current.items.push(...added);
+  for (const item of added) addRequisitionItem(state.current.items, item);
   addChange(state.current, "aplicar_plantilla", null, { id: template.id, name: template.name, items: added });
   autoSaveOrder();
   render();
@@ -979,7 +985,10 @@ function handleItemEdit(event) {
   const item = state.current.items.find((entry) => entry.id === card.dataset.id);
   if (!item) return;
   const field = input.dataset.field;
-  if (field === "quantity") item.quantity = Number(input.value);
+  if (field === "quantity") {
+    item.quantity = Number(input.value);
+    item.requestedQuantity = item.quantity;
+  }
   else if (field === "needsReview" || field === "unitOverride") item[field] = input.checked;
   else item[field] = input.value;
   if (field === "productName") item.needsReview = true;
@@ -1087,6 +1096,7 @@ async function confirmOrder() {
     toast(validation.errors[0]);
     return;
   }
+  if (["draft", "review"].includes(state.current.status)) combineDuplicateItems(state.current);
   if (guestMode) {
     if (!(await autoSaveOrder())) return;
     toast("Pedido guardado en este dispositivo. Puede descargarlo o compartirlo; conecte una cuenta autorizada para el envío por correo.");
@@ -1126,7 +1136,7 @@ async function ensureServerRequisitionNumber() {
 async function exportPdf() {
   if (!validateBeforeExport()) return;
   try {
-    downloadPdf(withExportContext(state.current), state.settings.hourFormat);
+    downloadPdf(withExportContext(state.current), state.settings.hourFormat, state.catalog);
     markExported(state.current);
     if (!(await saveOrderAndQueue())) return;
     toast("PDF generado y descargado.");
@@ -1186,6 +1196,7 @@ function validateBeforeExport() {
     toast(validation.errors[0]);
     return false;
   }
+  if (["draft", "review"].includes(state.current.status)) combineDuplicateItems(state.current);
   return true;
 }
 
@@ -2065,7 +2076,11 @@ function createSpeechRecognizer() {
       return;
     }
     if (isAppleTouchDevice) {
-      finishDictationSession(error === "no-speech" ? "" : describeSpeechError(error));
+      const interrupted = error === "aborted";
+      const message = interrupted
+        ? "Safari interrumpió el dictado. Toque para volver a dictar o use el teclado."
+        : error === "no-speech" ? "" : describeSpeechError(error);
+      finishDictationSession(message, !interrupted);
       return;
     }
     els.speechStatus.textContent = describeSpeechError(error);
@@ -2112,7 +2127,7 @@ function createSpeechRecognizer() {
     if (finalText) {
       const newSegment = appendFinalSpeechSegment(finalText);
       els.speechStatus.textContent = newSegment ? "Procesando pedido..." : "Texto ya capturado.";
-      if (newSegment) processTranscript(newSegment);
+      if (newSegment && processTranscript(newSegment)) dictationChangedOrder = true;
       return;
     }
     els.speechStatus.textContent = preview ? `Escuchando: ${preview.slice(0, 80)}` : "Escuchando...";
@@ -2211,6 +2226,7 @@ function toggleSpeech() {
   dictationEndingNormally = false;
   dictationDeadline = Date.now() + 45000;
   dictationStartingItemCount = state.current.items.length;
+  dictationChangedOrder = false;
   speechSessionBaseText = "";
   speechSessionFinalText = "";
   els.transcriptInput.value = replaceIndex === null ? els.transcriptInput.value : "";
@@ -2323,7 +2339,7 @@ function openKeyboardDictation() {
   els.speechStatus.textContent = "Toque el micrófono del teclado. Revise el texto y pulse Agregar texto.";
 }
 
-function finishDictationSession(errorMessage = "") {
+function finishDictationSession(errorMessage = "", enableKeyboardFallback = true) {
   const wasActive = dictationSessionActive || isListening;
   const shouldSummarize = wasActive || dictationEndingNormally || Boolean(speechSessionFinalText);
   dictationSessionActive = false;
@@ -2332,27 +2348,28 @@ function finishDictationSession(errorMessage = "") {
   clearDictationTimers();
   if (isAppleTouchDevice) {
     recognition = null;
-    if (shouldSummarize && finishAppleTranscript(errorMessage)) return;
+    if (shouldSummarize && finishAppleTranscript(errorMessage, enableKeyboardFallback)) return;
   }
   stopSpeechUi();
   if (!shouldSummarize) return;
   const added = Math.max(0, state.current.items.length - dictationStartingItemCount);
   els.speechStatus.textContent = added
     ? `Dictado finalizado: ${added} ${added === 1 ? "producto agregado" : "productos agregados"}.`
-    : "Dictado finalizado. No se agregó ningún producto.";
+    : dictationChangedOrder ? "Dictado finalizado. Pedido actualizado." : "Dictado finalizado. No se agregó ningún producto.";
 }
 
-function finishAppleTranscript(errorMessage) {
+function finishAppleTranscript(errorMessage, enableKeyboardFallback) {
   const confirmed = stripLeadingConjunction(speechSessionFinalText);
   const partial = mergeSpeechText(speechSessionFinalText, applePartialText).addition;
   const pendingInput = els.transcriptInput.value;
   speechSessionFinalText = "";
   applePartialText = "";
   const processed = confirmed && processTranscript(confirmed);
+  if (processed) dictationChangedOrder = true;
   const unprocessed = [processed ? "" : confirmed, partial].filter(Boolean).join(" ");
   els.transcriptInput.value = [pendingInput, unprocessed].filter(Boolean).join("\n");
   if (processed && !partial) return false;
-  if (!unprocessed) appleKeyboardFallback = true;
+  if (!unprocessed && enableKeyboardFallback) appleKeyboardFallback = true;
   stopSpeechUi();
   els.speechStatus.textContent = unprocessed
     ? "Revise la transcripción y toque Agregar texto."
@@ -2446,12 +2463,10 @@ function renderItems() {
   els.itemCount.textContent = String(state.current.items.length);
   const units = unitOptions();
   const grouped = els.itemGrouping.value === "family";
-  const itemCategory = (item) => state.catalog.find((product) =>
-    (item.productId && product.id === item.productId) || (item.productCode && product.code === item.productCode)
-  )?.category || "Sin clasificar";
-  const orderedItems = state.current.items.map((item) => ({ item, category: grouped ? itemCategory(item) : "" }))
-    .sort((left, right) => left.category.localeCompare(right.category, "es")
-      || Number(right.item.needsReview) - Number(left.item.needsReview));
+  const orderedItems = grouped
+    ? groupItemsByFamily(state.current.items, state.catalog).flatMap(({ family, items }) =>
+      items.map((item) => ({ item, category: family })))
+    : state.current.items.map((item) => ({ item, category: "" }));
   let lastCategory;
   orderedItems.forEach(({ item, category }, index) => {
     if (grouped && category !== lastCategory) {

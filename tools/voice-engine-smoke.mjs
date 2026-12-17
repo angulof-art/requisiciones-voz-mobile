@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { DEFAULT_CATALOG, normalizeCatalog } from "../src/catalog.js";
 import { parseRequisitionText } from "../src/parser.js";
 import { processVoiceRequest } from "../src/voice-engine.js";
+import { combineDuplicateItems, findDuplicateGroups } from "../src/requisitions.js";
 
 const catalog = normalizeCatalog(DEFAULT_CATALOG);
 
@@ -53,5 +54,26 @@ assert.equal(result.items.length, 0);
 
 result = processVoiceRequest("Deshaga el último cambio", [], catalog);
 assert.equal(result.action, "undo");
+
+let oil = processVoiceRequest("una pichinga de aceite dorofrit", [], catalog).items;
+const firstOil = oil[0];
+oil = processVoiceRequest("5 kilos de tomate", oil, catalog).items;
+oil = processVoiceRequest("dos pichingas de aceite dorofrit", oil, catalog).items;
+oil = processVoiceRequest("Agregue tres pichingas más de aceite dorofrit", oil, catalog).items;
+assert.equal(oil.length, 2);
+assert.equal(oil[0].id, firstOil.id);
+assert.equal(oil[0].quantity, 6);
+assert.equal(oil[0].requestedQuantity, 6);
+assert.equal(oil[0].needsReview, true);
+assert.equal(oil[0].notes, firstOil.notes);
+oil = processVoiceRequest("un litro de aceite dorofrit", oil, catalog).items;
+assert.equal(oil.length, 3);
+assert.equal(oil[0].quantity, 6);
+const oldOrder = { items: [...oil, { ...oil[0], id: "old-oil", quantity: 2 }, { ...oil[0], id: "old-delivered", deliveredQuantity: 2 }] };
+assert.equal(findDuplicateGroups(oldOrder.items).length, 1);
+combineDuplicateItems(oldOrder);
+assert.equal(oldOrder.items[0].requestedQuantity, 8);
+assert.equal(oldOrder.items[0].id, firstOil.id);
+assert.equal(oldOrder.items.at(-1).deliveredQuantity, 2);
 
 console.log("Voice engine smoke OK");

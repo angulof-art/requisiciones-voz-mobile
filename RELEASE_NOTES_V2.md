@@ -1,5 +1,11 @@
 # Pedidos por Voz V2
 
+## Candidata 2.0.0-rc.21
+
+- El pedido suma cantidades del mismo producto y unidad al dictar o agregar productos frecuentes. Las líneas pendientes de revisión conservan esa condición.
+- PDF y Excel ordenan los productos por familia y por nombre. El PDF muestra encabezados y Excel incluye una hoja por familia.
+- Si Safari interrumpe el dictado, el botón principal permite volver a intentarlo y mantiene visible la opción del teclado.
+
 ## Candidata 2.0.0-rc.20
 
 - En iPhone y iPad, otro toque permite volver a dictar aunque Safari todavía esté cerrando la sesión anterior. Los productos ya reconocidos y el texto pendiente se conservan.

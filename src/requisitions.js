@@ -1,10 +1,10 @@
-import { productAllowsUnit } from "./catalog.js?v=2.0.0-rc.20";
+import { normalizeText, normalizeUnit, productAllowsUnit } from "./catalog.js?v=2.0.0-rc.21";
 import {
   WORKFLOW_STATUS,
   normalizeFulfillmentFields,
   normalizeWorkflowFields,
   transitionRequisition
-} from "./workflow.js?v=2.0.0-rc.20";
+} from "./workflow.js?v=2.0.0-rc.21";
 
 export const STATUS = WORKFLOW_STATUS;
 
@@ -226,32 +226,67 @@ export function validateRequisitionItem(item, index = 0) {
 }
 
 export function findDuplicateGroups(items) {
-  const groups = new Map();
+  const groups = [];
   for (const item of items || []) {
-    const key = `${(item.productCode || item.productName).toLowerCase()}|${item.unit}`;
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(item);
+    const group = groups.find((entries) => entries.every((entry) => sameRequestedItem(entry, item)));
+    if (group) group.push(item);
+    else groups.push([item]);
   }
-  return [...groups.values()].filter((group) => group.length > 1);
+  return groups.filter((group) => group.length > 1);
+}
+
+export function sameRequestedItem(first, second) {
+  const eligible = (item) => !item.ambiguous
+    && (!item.fulfillmentStatus || item.fulfillmentStatus === "requested")
+    && !Number(item.deliveredQuantity || 0) && !item.substitutionProductId && !item.unavailableReason
+    && Number.isFinite(Number(item.quantity)) && Number(item.quantity) > 0;
+  const unit = (item) => normalizeUnit(item.unit) || normalizeText(item.unit);
+  const name = normalizeText(first.productName);
+  const firstCode = normalizeText(first.productCode);
+  const secondCode = normalizeText(second.productCode);
+  return eligible(first) && eligible(second) && Boolean(unit(first)) && unit(first) === unit(second)
+    && Boolean(name) && name === normalizeText(second.productName)
+    && (!firstCode || !secondCode || firstCode === secondCode);
+}
+
+export function addRequisitionItem(items, incoming) {
+  const index = items.findIndex((item) => sameRequestedItem(item, incoming));
+  if (index < 0) {
+    items.push(incoming);
+    return incoming;
+  }
+  const original = items[index];
+  const quantity = roundQuantity(Number(original.quantity) + Number(incoming.quantity));
+  const notes = [...new Set([original.notes, incoming.notes].flatMap((value) => String(value || "").split("; ")).filter(Boolean))];
+  const merged = {
+    ...original,
+    productCode: original.productCode || incoming.productCode,
+    productId: original.productCode ? original.productId : incoming.productCode ? incoming.productId : original.productId,
+    quantity,
+    requestedQuantity: quantity,
+    notes: notes.join("; "),
+    originalText: [original.originalText, incoming.originalText].filter(Boolean).join(" | "),
+    needsReview: Boolean(original.needsReview || incoming.needsReview),
+    unitAllowed: original.unitAllowed !== false && incoming.unitAllowed !== false,
+    unitOverride: Boolean(original.unitOverride || incoming.unitOverride)
+  };
+  items[index] = merged;
+  return merged;
 }
 
 export function combineDuplicateItems(requisition) {
   const groups = findDuplicateGroups(requisition.items);
   if (!groups.length) return requisition;
-  const groupedIds = new Set(groups.flat().map((item) => item.id));
+  const replacements = new Map();
+  const mergedItems = new Set();
   const combined = groups.map((group) => {
-    const first = { ...group[0] };
-    first.quantity = roundQuantity(group.reduce((total, item) => total + Number(item.quantity || 0), 0));
-    first.notes = group.map((item) => item.notes).filter(Boolean).join("; ");
-    first.originalText = group.map((item) => item.originalText).filter(Boolean).join(" | ");
-    first.needsReview = group.some((item) => item.needsReview);
-    first.confidence = Math.min(...group.map((item) => Number(item.confidence || 0)));
-    return first;
+    const merged = [];
+    for (const item of group) addRequisitionItem(merged, item);
+    replacements.set(group[0], merged[0]);
+    group.slice(1).forEach((item) => mergedItems.add(item));
+    return merged[0];
   });
-  requisition.items = [
-    ...requisition.items.filter((item) => !groupedIds.has(item.id)),
-    ...combined
-  ];
+  requisition.items = requisition.items.filter((item) => !mergedItems.has(item)).map((item) => replacements.get(item) || item);
   addChange(requisition, "combinar_duplicados", groups, combined);
   return requisition;
 }

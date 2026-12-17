@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { DEFAULT_CATALOG, normalizeCatalog } from "../src/catalog.js";
+import { DEFAULT_CATALOG, groupItemsByFamily, normalizeCatalog } from "../src/catalog.js";
 import {
   buildPrintableHtml,
   buildShareText,
@@ -107,6 +107,35 @@ assert.equal(pdfHtml.includes("onclick="), false);
 const pdfBytes = new Uint8Array(await requisitionToPdfBlob(requisition).arrayBuffer());
 assert.equal(new TextDecoder("latin1").decode(pdfBytes.slice(0, 8)).startsWith("%PDF-1.4"), true);
 assert.ok(pdfBytes.length > 1000);
+
+const familyExample = {
+  ...requisition,
+  items: ["Tomate", "Sandía negra", "Banano", "Lomito de Res", "Filete Tilapia Kg 4,54 Kg Cada Caja", "Aceite Dorofrit", "Camarón 2.5 Kg sin Cola"]
+    .map((productName) => ({ productName, quantity: 2, unit: "kg" }))
+};
+const groups = groupItemsByFamily(familyExample.items, catalog);
+assert.deepEqual(groups.map(({ family, items }) => [family, items.map(({ productName }) => productName)]), [
+  ["Abarrotes", ["Aceite Dorofrit"]],
+  ["Carnes rojas", ["Lomito de Res"]],
+  ["Frutas", ["Banano", "Sandía negra"]],
+  ["Mariscos y pescados", ["Camarón 2.5 Kg sin Cola", "Filete Tilapia Kg 4,54 Kg Cada Caja"]],
+  ["Vegetales", ["Tomate"]]
+]);
+const fruitOnly = { ...familyExample, items: familyExample.items.slice(1, 3) };
+const html = buildPrintableHtml(fruitOnly, "24", catalog);
+assert.deepEqual([...html.matchAll(/scope="rowgroup">([^<]+)/g)].map((match) => match[1]), ["Frutas"]);
+assert.ok(html.indexOf("Banano") < html.indexOf("Sandía negra"));
+const groupedPdf = Buffer.from(await requisitionToPdfBlob(familyExample, "24", catalog).arrayBuffer()).toString("latin1");
+assert.ok(groupedPdf.indexOf("(Frutas)") < groupedPdf.indexOf("(Banano)"));
+assert.ok(groupedPdf.indexOf("(Banano)") < groupedPdf.indexOf("(Sandía negra)"));
+assert.ok(groupedPdf.indexOf("(Mariscos y pescados)") < groupedPdf.indexOf("(Vegetales)"));
+const longFruitOrder = { ...fruitOnly, items: Array.from({ length: 25 }, () => fruitOnly.items[0]) };
+const longPdf = Buffer.from(await requisitionToPdfBlob(longFruitOrder, "24", catalog).arrayBuffer()).toString("latin1");
+assert.equal((longPdf.match(/\(Frutas\)/g) || []).length, 2);
+const groupedXlsx = Buffer.from(await requisitionToXlsxBlob(familyExample, catalog).arrayBuffer()).toString("utf8");
+assert.ok(groupedXlsx.includes('name="Mariscos y pescados"'));
+assert.ok(groupedXlsx.includes('name="Frutas"'));
+assert.deepEqual(requisitionToOperationalRows(fruitOnly, "24", catalog).map((row) => row.at(-1)), ["Familia", "Frutas", "Frutas"]);
 
 const fulfillmentExport = normalizeRequisition({
   ...requisition,

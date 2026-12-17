@@ -1,5 +1,5 @@
-import { csvCell } from "./catalog.js?v=2.0.0-rc.20";
-import { STATUS, formatDateParts } from "./requisitions.js?v=2.0.0-rc.20";
+import { csvCell, groupItemsByFamily } from "./catalog.js?v=2.0.0-rc.21";
+import { STATUS, formatDateParts } from "./requisitions.js?v=2.0.0-rc.21";
 
 const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
@@ -24,19 +24,19 @@ export function requisitionToExcelRows(requisition, catalog = [], hourFormat = "
 }
 
 export function requisitionToCsv(requisition, catalogOrHourFormat = [], hourFormat = "24") {
-  const { resolvedHourFormat } = resolveExportArgs(catalogOrHourFormat, hourFormat);
-  return rowsToCsv(requisitionToOperationalRows(requisition, resolvedHourFormat));
+  const { catalog, resolvedHourFormat } = resolveExportArgs(catalogOrHourFormat, hourFormat);
+  return rowsToCsv(requisitionToOperationalRows(requisition, resolvedHourFormat, catalog));
 }
 
-export function requisitionToOperationalRows(requisition, hourFormat = "24") {
+export function requisitionToOperationalRows(requisition, hourFormat = "24", catalog = []) {
   const created = formatDateParts(requisition.createdAt, hourFormat);
   const required = formatDateParts(requisition.requiredAt || requisition.createdAt, hourFormat);
   const headers = [
     "Número", "Fecha", "Hora", "Organización", "Sede", "Origen", "Destino",
     "Responsable", "Prioridad", "Fecha requerida", "Estado", "Código",
-    "Producto", "Solicitado", "Entregado", "Unidad", "Cumplimiento", "Observaciones"
+    "Producto", "Solicitado", "Entregado", "Unidad", "Cumplimiento", "Observaciones", "Familia"
   ];
-  return [headers, ...(requisition.items || []).map((item) => [
+  return [headers, ...groupItemsByFamily(requisition.items, catalog).flatMap(({ family, items }) => items.map((item) => [
     requisition.requisitionNumber,
     created.date,
     created.time,
@@ -54,8 +54,9 @@ export function requisitionToOperationalRows(requisition, hourFormat = "24") {
     Number(item.deliveredQuantity || 0),
     item.unit,
     item.fulfillmentStatus || "requested",
-    fulfillmentDetail(item)
-  ])];
+    fulfillmentDetail(item),
+    family
+  ]))];
 }
 
 export function downloadCsv(requisition, catalogOrHourFormat = [], hourFormat = "24") {
@@ -68,11 +69,25 @@ export function downloadCsv(requisition, catalogOrHourFormat = [], hourFormat = 
 }
 
 export function requisitionToXlsxBlob(requisition, catalog = [], hourFormat = "24") {
-  const rows = requisitionToExcelRows(requisition, catalog, hourFormat);
+  const groups = groupItemsByFamily(requisition.items, catalog);
+  const rows = requisitionToExcelRows({ ...requisition, items: groups.flatMap(({ items }) => items) });
+  const summaryName = safeSheetName(requisition.requisitionNumber || "Pedido");
+  const reserved = new Set([summaryName.toLowerCase(), "detalle operativo"]);
+  const familySheets = groups.map(({ family, items }) => {
+    const base = safeSheetName(family.replace(/^'+|'+$/g, ""));
+    let name = base;
+    for (let index = 2; reserved.has(name.toLowerCase()); index += 1) {
+      const suffix = ` (${index})`;
+      name = base.slice(0, 31 - suffix.length) + suffix;
+    }
+    reserved.add(name.toLowerCase());
+    return { name, rows: requisitionToExcelRows({ items }) };
+  });
   const files = buildWorkbookFiles(
     [
-      { name: safeSheetName(requisition.requisitionNumber || "Pedido"), rows },
-      { name: "Detalle operativo", rows: requisitionToOperationalRows(requisition, hourFormat) }
+      { name: summaryName, rows },
+      { name: "Detalle operativo", rows: requisitionToOperationalRows(requisition, hourFormat, catalog) },
+      ...familySheets
     ],
     {
       title: `Pedido ${requisition.requisitionNumber || ""}`.trim(),
@@ -90,22 +105,32 @@ export function downloadExcel(requisition, catalogOrHourFormat = [], hourFormat 
   );
 }
 
-export function requisitionToPdfBlob(requisition, hourFormat = "24") {
-  const items = requisition.items || [];
+export function requisitionToPdfBlob(requisition, hourFormat = "24", catalog = []) {
   const pageSize = 22;
-  const pages = [];
-  for (let index = 0; index < Math.max(items.length, 1); index += pageSize) {
-    pages.push(buildPdfPage(requisition, items.slice(index, index + pageSize), hourFormat, pages.length + 1));
+  const pages = [[]];
+  let page = pages[0];
+  for (const { family, items } of groupItemsByFamily(requisition.items, catalog)) {
+    let offset = 0;
+    while (offset < items.length) {
+      if (page.length > pageSize - 2) {
+        page = [];
+        pages.push(page);
+      }
+      const next = items.slice(offset, offset + pageSize - page.length - 1);
+      page.push({ family }, ...next.map((item) => ({ item })));
+      offset += next.length;
+    }
   }
-  return new Blob([buildPdfDocument(pages)], { type: "application/pdf" });
+  const contents = pages.map((rows, index) => buildPdfPage(requisition, rows, hourFormat, index + 1));
+  return new Blob([buildPdfDocument(contents)], { type: "application/pdf" });
 }
 
-export function downloadPdf(requisition, hourFormat = "24") {
-  downloadBlob(requisitionToPdfBlob(requisition, hourFormat), `${safeFileName(requisition.requisitionNumber)}.pdf`);
+export function downloadPdf(requisition, hourFormat = "24", catalog = []) {
+  downloadBlob(requisitionToPdfBlob(requisition, hourFormat, catalog), `${safeFileName(requisition.requisitionNumber)}.pdf`);
 }
 
-export function printPdf(requisition, hourFormat = "24") {
-  const html = buildPrintableHtml(requisition, hourFormat);
+export function printPdf(requisition, hourFormat = "24", catalog = []) {
+  const html = buildPrintableHtml(requisition, hourFormat, catalog);
   const popup = window.open("", "_blank");
   if (!popup) {
     throw new Error("El navegador bloqueo la ventana del PDF. Permita ventanas emergentes para esta app.");
@@ -121,17 +146,17 @@ export function printPdf(requisition, hourFormat = "24") {
   popup.focus();
 }
 
-export function buildPrintableHtml(requisition, hourFormat = "24") {
+export function buildPrintableHtml(requisition, hourFormat = "24", catalog = []) {
   const created = formatDateParts(requisition.createdAt, hourFormat);
   const generated = formatDateParts(new Date(), hourFormat);
   const status = STATUS[requisition.status] || requisition.status;
   const required = formatDateParts(requisition.requiredAt || requisition.createdAt, hourFormat);
-  const rows =
-    (requisition.items || [])
-      .map(
-        (item, index) => `
+  let rowNumber = 0;
+  const rows = groupItemsByFamily(requisition.items, catalog).map(({ family, items }) => `<tbody>
+      <tr class="family"><th colspan="8" scope="rowgroup">${escapeHtml(family)}</th></tr>
+      ${items.map((item) => `
         <tr>
-          <td>${index + 1}</td>
+          <td>${++rowNumber}</td>
           <td>${escapeHtml(item.productCode || "")}</td>
           <td>${escapeHtml(item.productName)}</td>
           <td class="num">${formatNumber(item.requestedQuantity || item.quantity)}</td>
@@ -139,9 +164,8 @@ export function buildPrintableHtml(requisition, hourFormat = "24") {
           <td>${escapeHtml(item.unit)}</td>
           <td>${escapeHtml(item.fulfillmentStatus || "Solicitado")}</td>
           <td>${escapeHtml(fulfillmentDetail(item))}</td>
-        </tr>`
-      )
-      .join("") || '<tr><td colspan="8">Sin productos.</td></tr>';
+        </tr>`).join("")}</tbody>`
+    ).join("") || '<tbody><tr><td colspan="8">Sin productos.</td></tr></tbody>';
 
   return `<!doctype html>
   <html lang="es">
@@ -158,6 +182,8 @@ export function buildPrintableHtml(requisition, hourFormat = "24") {
         table { width: 100%; border-collapse: collapse; margin-top: 24px; font-size: 12px; }
         th, td { border: 1px solid #d1d5db; padding: 8px; text-align: left; vertical-align: top; }
         th { background: #0f766e; color: white; }
+        .family th { background: #eaf6f0; color: #12302e; }
+        .family { break-after: avoid; }
         .num { text-align: right; }
         .signature { display: grid; grid-template-columns: 1fr 1fr; gap: 30px; margin-top: 48px; }
         .line { border-top: 1px solid #111827; padding-top: 8px; min-height: 44px; }
@@ -200,7 +226,7 @@ export function buildPrintableHtml(requisition, hourFormat = "24") {
             <th>Observaciones</th>
           </tr>
         </thead>
-        <tbody>${rows}</tbody>
+        ${rows}
       </table>
       <section class="signature">
         <div class="line">Revisado por</div>
@@ -233,7 +259,7 @@ export async function shareRequisition(requisition) {
   throw new Error("Este navegador no permite compartir ni copiar automáticamente.");
 }
 
-function buildPdfPage(requisition, items, hourFormat, pageNumber) {
+function buildPdfPage(requisition, rows, hourFormat, pageNumber) {
   const created = formatDateParts(requisition.createdAt, hourFormat);
   const required = formatDateParts(requisition.requiredAt || requisition.createdAt, hourFormat);
   const status = STATUS[requisition.status] || requisition.status;
@@ -253,18 +279,24 @@ function buildPdfPage(requisition, items, hourFormat, pageNumber) {
     textCommand(495, 669, 8, "ESTADO", true)
   ];
   let y = 650;
-  const safeItems = items.length ? items : [{ productName: "Sin productos", quantity: 0, unit: "" }];
-  safeItems.forEach((item) => {
-    commands.push("0.82 0.86 0.85 RG 0.5 w 42 " + (y - 5) + " m 553 " + (y - 5) + " l S");
+  const printableRows = rows.length ? rows : [{ item: { productName: "Sin productos", quantity: 0, unit: "" } }];
+  for (const { family, item } of printableRows) {
+    if (family) {
+      commands.push(`q 0.91 0.96 0.94 rg 42 ${y - 2} 511 19 re f Q`);
+      commands.push(textCommand(47, y + 5, 10, truncatePdfText(family, 75), true));
+      y -= 25;
+      continue;
+    }
+    commands.push("0.82 0.86 0.85 RG 0.5 w 42 " + (y - 12) + " m 553 " + (y - 12) + " l S");
     commands.push(textCommand(44, y + 5, 8, truncatePdfText(item.productName, 46)));
     commands.push(textCommand(305, y + 5, 8, formatNumber(item.requestedQuantity || item.quantity || 0)));
     commands.push(textCommand(375, y + 5, 8, formatNumber(item.deliveredQuantity || 0)));
     commands.push(textCommand(445, y + 5, 8, item.unit || ""));
     commands.push(textCommand(495, y + 5, 7, truncatePdfText(item.fulfillmentStatus || "requested", 14)));
     const note = fulfillmentDetail(item);
-    if (note) commands.push(textCommand(44, y - 7, 7, truncatePdfText(`Nota: ${note}`, 80)));
+    if (note) commands.push(textCommand(44, y - 7, 7, truncatePdfText(note, 80)));
     y -= 25;
-  });
+  }
   commands.push("0.2 0.2 0.2 RG 0.7 w 42 75 m 250 75 l S", "0.2 0.2 0.2 RG 0.7 w 340 75 m 553 75 l S");
   commands.push(textCommand(42, 60, 8, "Revisado por"), textCommand(340, 60, 8, "Firma / recibido"));
   return commands.join("\n");

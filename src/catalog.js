@@ -1,4 +1,4 @@
-import { MASTER_CATALOG } from "./catalog-data.js?v=2.0.0-rc.20";
+import { MASTER_CATALOG } from "./catalog-data.js?v=2.0.0-rc.21";
 
 export const UNIT_DEFINITIONS = [
   { canonical: "kg", aliases: ["kg", "kilo", "kilos", "kilogramo", "kilogramos"] },
@@ -29,6 +29,49 @@ export const UNIT_DEFINITIONS = [
 ];
 
 export const DEFAULT_CATALOG = MASTER_CATALOG;
+
+const familyOrder = new Intl.Collator("es-CR", { sensitivity: "base", numeric: true });
+const fruitName = /^(?:aguacate|arandanos?|banano|ciruela|coco|fresa|granadilla|limon|mamon chino|mandarina|manga|mango|manzana|maracuya|melon|mora|naranja|nectarina|papaya|pejibaye|pera|pina|platano|sandia|tomate de arbol|uchuva|uva)\b/;
+const seafoodName = /\b(?:atun|camaron(?:es)?|corvina|marisc\w*|pescad\w*|salmon|surimi|tilapia|calamar(?:es)?|pulpo|langosta|trucha|mejillon(?:es)?|almeja(?:s)?|ostras?|bacalao|sardina(?:s)?)\b/;
+const redMeatName = /\b(?:res|cerdo|cordero|ternera|bistec|carne molida|rib eye|angus|quititena|chorizo|jamon serrano|tocineta|salami|salchichon|pepperoni)\b/;
+
+export function groupItemsByFamily(items = [], catalog = []) {
+  const byCode = new Map();
+  const byName = new Map();
+  for (const product of [...DEFAULT_CATALOG, ...catalog]) {
+    if (product.code) byCode.set(normalizeText(product.code), product);
+    byName.set(normalizeText(product.officialName), product);
+  }
+  const groups = new Map();
+  for (const item of items) {
+    const name = normalizeText(item.productName);
+    const product = byCode.get(normalizeText(item.productCode)) || byName.get(name);
+    const category = cleanName(product?.category || item.category);
+    const categoryKey = normalizeText(category);
+    let family = category || "Sin clasificar";
+    if (categoryKey === "frutas y vegetales") family = fruitName.test(name) ? "Frutas" : "Vegetales";
+    else if (/^(?:mariscos|pescados|mariscos y pescados|pescados y mariscos)$/.test(categoryKey)) family = "Mariscos y pescados";
+    else if (/^(?:carnes|carnes rojas|carne roja)$/.test(categoryKey)) family = "Carnes rojas";
+    else if (["proteinas", "refrigerados y congelados", "", "sin categoria"].includes(categoryKey)) {
+      if (seafoodName.test(name)) family = "Mariscos y pescados";
+      else if (redMeatName.test(name)) family = "Carnes rojas";
+      else if (categoryKey === "proteinas" && /\b(?:pollo|pechuga|muslo|pavo)\b/.test(name)) family = "Aves";
+      else if (!categoryKey || categoryKey === "sin categoria") {
+        if (fruitName.test(name)) family = "Frutas";
+        else if (/^(?:aceite|arroz|azucar|condimento)\b/.test(name)) family = "Abarrotes";
+      }
+    }
+    const key = normalizeText(family);
+    if (!groups.has(key)) groups.set(key, { family, items: [] });
+    groups.get(key).items.push(item);
+  }
+  return [...groups.values()]
+    .sort((a, b) => familyOrder.compare(a.family, b.family))
+    .map(({ family, items: rows }) => ({
+      family,
+      items: rows.sort((a, b) => familyOrder.compare(a.productName, b.productName))
+    }));
+}
 
 export function normalizeText(value) {
   return String(value || "")
